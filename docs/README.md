@@ -27,3 +27,7 @@
 | [工作区开发规范](development/workflow.md) | 如何建分支、写提交、验证改动以及交付审阅？ |
 | [演进定位与后续规划](development/roadmap.md) | MVP 与后续阶段如何划分，各阶段边界是什么？ |
 | [文档维护规范](development/documentation.md) | 文档放在哪里，文件头怎样写，如何维护状态与引用？ |
+
+## 审阅归档
+
+- [HarnessCue `v0.2.0-rc.2` 外部静态综合审阅归档](reviews/2026-12-29-External-Static-Review-v0.2.0-rc.2.md) · 2026-12-29 针对 `0874b71` 的产品定位、架构、边界问题与演进建议评估。
