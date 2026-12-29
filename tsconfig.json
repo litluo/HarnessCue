@@ -7,14 +7,8 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "strict": true,
-    "types": [
-      "node"
-    ]
+    "types": ["node"]
   },
-  "include": [
-    "src",
-    "test",
-    "scripts"
-  ],
+  "include": ["src", "test", "scripts"],
   "exclude": ["src/ui"]
 }

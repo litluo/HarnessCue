@@ -1,18 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": [
-      "ES2023",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": [],
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "Bundler"
   },
-  "include": [
-    "src/ui/**/*.ts"
-  ],
+  "include": ["src/ui/**/*.ts"],
   "exclude": []
 }

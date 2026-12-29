@@ -3,75 +3,404 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vweggJZKC9WjCVZ/9i2NM0wpEBE+k3PH2UKQnU+usZ8='; style-src 'sha256-mQrm99uarNb/tU77aC2t3GVk+wf0JaJm7r5xp++0Wo0='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zt7ULQ13VkqTSRXexIgR+bBydpmOVAL8IBN+ODpxnOM='; style-src 'sha256-Zy9ooO1XCMcsIx0EvMCyZICZ0478frjC0J39TmifpJw='; base-uri 'none'; form-action 'none'">
 <title>HarnessCue Monitor</title>
-<style>:root{
-  color-scheme:light;
-  --paper:#fff;--wash:#f5f7fa;--tint:#eaf0f8;--ink:#182331;--body:#465569;--dim:#657589;
-  --line:#d4dce6;--rule:#e7ebf0;--blue:#2159bc;--green:#147354;--amber:#955900;--red:#b3313f;
-  --bg:var(--color-background-primary,var(--paper));--panel:var(--color-background-secondary,var(--wash));
-  --hover:var(--color-background-tertiary,var(--tint));--fg:var(--color-text-primary,var(--ink));
-  --sub:var(--color-text-secondary,var(--body));--muted:var(--color-text-tertiary,var(--dim));
-  --stroke:var(--color-border-primary,var(--line));--divider:var(--color-border-secondary,var(--rule));
-  --accent:var(--color-text-info,var(--blue));--ok:var(--color-text-success,var(--green));
-  --warn:var(--color-text-warning,var(--amber));--danger:var(--color-text-danger,var(--red))
+<style>:root {
+  color-scheme: light;
+  --paper: #fff;
+  --wash: #f5f7fa;
+  --tint: #eaf0f8;
+  --ink: #182331;
+  --body: #465569;
+  --dim: #657589;
+  --line: #d4dce6;
+  --rule: #e7ebf0;
+  --blue: #2159bc;
+  --green: #147354;
+  --amber: #955900;
+  --red: #b3313f;
+  --bg: var(--color-background-primary, var(--paper));
+  --panel: var(--color-background-secondary, var(--wash));
+  --hover: var(--color-background-tertiary, var(--tint));
+  --fg: var(--color-text-primary, var(--ink));
+  --sub: var(--color-text-secondary, var(--body));
+  --muted: var(--color-text-tertiary, var(--dim));
+  --stroke: var(--color-border-primary, var(--line));
+  --divider: var(--color-border-secondary, var(--rule));
+  --accent: var(--color-text-info, var(--blue));
+  --ok: var(--color-text-success, var(--green));
+  --warn: var(--color-text-warning, var(--amber));
+  --danger: var(--color-text-danger, var(--red));
 }
-:root[data-theme=dark]{
-  color-scheme:dark;--paper:#15191f;--wash:#1d232c;--tint:#293443;--ink:#eef2fa;--body:#c3cfdf;
-  --dim:#9aa9bf;--line:#404957;--rule:#303945;--blue:#8ebaff;--green:#62d3af;--amber:#ffca76;--red:#ff929e
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #15191f;
+  --wash: #1d232c;
+  --tint: #293443;
+  --ink: #eef2fa;
+  --body: #c3cfdf;
+  --dim: #9aa9bf;
+  --line: #404957;
+  --rule: #303945;
+  --blue: #8ebaff;
+  --green: #62d3af;
+  --amber: #ffca76;
+  --red: #ff929e;
 }
-*{box-sizing:border-box}
-body{margin:0 auto;max-width:1200px;padding:14px;color:var(--fg);background:var(--bg);font:13px/1.5 var(--font-sans,system-ui,sans-serif);overflow-wrap:anywhere}
-button,input{font:inherit;cursor:pointer;accent-color:var(--accent)}
-button{border:1px solid var(--stroke);background:var(--bg);color:var(--fg);padding:5px 11px;border-radius:7px}
-button:hover,button[aria-current=true]{background:var(--hover)}
-button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-button:disabled{opacity:.55;cursor:default}
-header,.row,.controls,.brand,label,nav,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-header,.row,.tools{justify-content:space-between}
-.brand{font-weight:700;letter-spacing:-.45px;font-size:18px}.brand svg{color:#2d64cc}
-label{gap:3px;color:var(--sub);font-size:12px}
-nav{margin-top:10px;border-bottom:1px solid var(--divider);gap:15px}
-nav button{padding:9px 0;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--sub)}
-nav [aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:650}
-#status,.meta,time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
-#status{margin:10px 0}#notice,.warning,.error{padding:9px;border:1px solid currentColor;border-radius:8px;margin-bottom:9px}
-#notice,.danger,.failed,.error{color:var(--danger)}
-.warning,.queued,.interrupted,.unverified{color:var(--warn)}
-.ready,.succeeded{color:var(--ok)}.running{color:var(--accent)}.cancelled,.missing{color:var(--muted)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
-.stat{padding:9px 12px;border-radius:9px;background:var(--panel)}
-.stat strong{display:block;font-size:21px;font-variant-numeric:tabular-nums;line-height:1.25}
-.split{display:grid;grid-template-columns:minmax(220px,38%) minmax(0,1fr);gap:12px;align-items:start}
-.panel,details,dialog{background:var(--bg);border:1px solid var(--stroke);border-radius:10px;min-width:0}
-.panel,details{padding:12px;margin-bottom:9px}
-.list{padding:0;max-height:580px;overflow:auto}
-.task{display:block;text-align:left;width:100%;border:0;border-radius:0;padding:11px 12px}
-.task+.task,.model+.model{border-top:1px solid var(--divider)}
-.task[aria-current=true]{box-shadow:inset 3px 0 var(--accent)}
-.task .meta,.sub{display:block;margin-top:4px}.sub{color:var(--sub)}
-.badge{font-weight:600;font-size:12px}.badge:before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;background:currentColor;border-radius:50%}
-h2,h3,p{margin:0}h2{font-size:14px}h3{font-size:12px;color:var(--sub);margin:15px 0 6px}
-pre,.path{font:12px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-pre,.timeline{overflow:auto;max-height:320px;margin:5px 0}
-pre{background:var(--panel);padding:10px;border-radius:7px}
-.path{color:var(--sub);margin:6px 0}.timeline{padding-left:6px}
-.event{border-left:2px solid var(--divider);padding:3px 0 10px 12px}
-.event.thinking{border-color:var(--accent)}.event p{white-space:pre-wrap;color:var(--sub)}
-.event time{margin-right:7px}.tools{margin-bottom:10px}.empty{padding:26px 10px;text-align:center;color:var(--muted)}
-summary{cursor:pointer}summary .badge{margin-left:9px}
-.model{padding:6px 0}.chip{display:inline-block;border-radius:5px;padding:2px 7px;background:var(--panel);margin:4px 4px 4px 0;font-size:12px}
-dialog{color:var(--fg);width:min(360px,92%);padding:18px}dialog p{margin:10px 0 16px}dialog .controls{justify-content:flex-end}
-dialog::backdrop{background:#10182866}
-@media(max-width:630px){body{padding:10px}.split{grid-template-columns:minmax(0,1fr);gap:0}.list{max-height:220px}.stat{padding:7px}.stat strong{font-size:18px}nav{gap:10px}}
-@media(max-width:340px){nav{font-size:12px;gap:6px}.stats{grid-template-columns:repeat(2,1fr)}}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 14px;
+  color: var(--fg);
+  background: var(--bg);
+  font: 13px / 1.5 var(--font-sans, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+}
+button,
+input {
+  font: inherit;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+button {
+  border: 1px solid var(--stroke);
+  background: var(--bg);
+  color: var(--fg);
+  padding: 5px 11px;
+  border-radius: 7px;
+}
+button:hover,
+button[aria-current="true"] {
+  background: var(--hover);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+header,
+.row,
+.controls,
+.brand,
+label,
+nav,
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+header,
+.row,
+.tools {
+  justify-content: space-between;
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: -0.45px;
+  font-size: 18px;
+}
+.brand svg {
+  color: #2d64cc;
+}
+label {
+  gap: 3px;
+  color: var(--sub);
+  font-size: 12px;
+}
+nav {
+  margin-top: 10px;
+  border-bottom: 1px solid var(--divider);
+  gap: 15px;
+}
+nav button {
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--sub);
+}
+nav [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 650;
+}
+#status,
+.meta,
+time {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#status {
+  margin: 10px 0;
+}
+#notice,
+.warning,
+.error {
+  padding: 9px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  margin-bottom: 9px;
+}
+#notice,
+.danger,
+.failed,
+.error {
+  color: var(--danger);
+}
+.warning,
+.queued,
+.interrupted,
+.unverified {
+  color: var(--warn);
+}
+.ready,
+.succeeded {
+  color: var(--ok);
+}
+.running {
+  color: var(--accent);
+}
+.cancelled,
+.missing {
+  color: var(--muted);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.stat {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--panel);
+}
+.stat strong {
+  display: block;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(220px, 38%) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.panel,
+details,
+dialog {
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  min-width: 0;
+}
+.panel,
+details {
+  padding: 12px;
+  margin-bottom: 9px;
+}
+.list {
+  padding: 0;
+  max-height: 580px;
+  overflow: auto;
+}
+.task {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 11px 12px;
+}
+.task + .task,
+.model + .model {
+  border-top: 1px solid var(--divider);
+}
+.task[aria-current="true"] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.task .meta,
+.sub {
+  display: block;
+  margin-top: 4px;
+}
+.sub {
+  color: var(--sub);
+}
+.badge {
+  font-weight: 600;
+  font-size: 12px;
+}
+.badge:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  background: currentColor;
+  border-radius: 50%;
+}
+h2,
+h3,
+p {
+  margin: 0;
+}
+h2 {
+  font-size: 14px;
+}
+h3 {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 15px 0 6px;
+}
+pre,
+.path {
+  font:
+    12px / 1.65 ui-monospace,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre,
+.timeline {
+  overflow: auto;
+  max-height: 320px;
+  margin: 5px 0;
+}
+pre {
+  background: var(--panel);
+  padding: 10px;
+  border-radius: 7px;
+}
+.path {
+  color: var(--sub);
+  margin: 6px 0;
+}
+.timeline {
+  padding-left: 6px;
+}
+.event {
+  border-left: 2px solid var(--divider);
+  padding: 3px 0 10px 12px;
+}
+.event.thinking {
+  border-color: var(--accent);
+}
+.event p {
+  white-space: pre-wrap;
+  color: var(--sub);
+}
+.event time {
+  margin-right: 7px;
+}
+.tools {
+  margin-bottom: 10px;
+}
+.empty {
+  padding: 26px 10px;
+  text-align: center;
+  color: var(--muted);
+}
+summary {
+  cursor: pointer;
+}
+summary .badge {
+  margin-left: 9px;
+}
+.model {
+  padding: 6px 0;
+}
+.chip {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 2px 7px;
+  background: var(--panel);
+  margin: 4px 4px 4px 0;
+  font-size: 12px;
+}
+dialog {
+  color: var(--fg);
+  width: min(360px, 92%);
+  padding: 18px;
+}
+dialog p {
+  margin: 10px 0 16px;
+}
+dialog .controls {
+  justify-content: flex-end;
+}
+dialog::backdrop {
+  background: #10182866;
+}
+@media (max-width: 630px) {
+  body {
+    padding: 10px;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .list {
+    max-height: 220px;
+  }
+  .stat {
+    padding: 7px;
+  }
+  .stat strong {
+    font-size: 18px;
+  }
+  nav {
+    gap: 10px;
+  }
+}
+@media (max-width: 340px) {
+  nav {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 
-.worktree{background:var(--panel);padding:10px 12px;border:1px solid var(--divider);border-radius:8px;margin:12px 0}
-.worktree code{color:var(--sub);font-size:11px}
-.worktree ul{max-height:170px;overflow:auto;padding-left:18px;margin:5px 0}
-.worktree li{margin:2px 0;white-space:pre-wrap}
-.worktree pre{background:var(--bg);max-height:190px}
-.worktree button{margin-top:8px}
+.worktree {
+  background: var(--panel);
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.worktree code {
+  color: var(--sub);
+  font-size: 11px;
+}
+.worktree ul {
+  max-height: 170px;
+  overflow: auto;
+  padding-left: 18px;
+  margin: 5px 0;
+}
+.worktree li {
+  margin: 2px 0;
+  white-space: pre-wrap;
+}
+.worktree pre {
+  background: var(--bg);
+  max-height: 190px;
+}
+.worktree button {
+  margin-top: 8px;
+}
 </style>
 </head>
 <body>
@@ -190,7 +519,7 @@ Boolean requesting whether a visible border and background is provided by the ho
 - omitted: host decides border`),availableDisplayModes:V(Gt).optional().describe("Display modes the view supports.\n\nTakes precedence over the deprecated `appCapabilities.availableDisplayModes`.\nTo ignore unknown modes as the specification requires, read it with the SDK's\n`getViewDisplayModes()`: `McpUiResourceMetaSchema` rejects the whole object for one."),preferredDisplayMode:Gt.optional().describe("Display mode in which the view prefers to be first shown.\n\nA hint: the host may ignore it. The view reads the mode it is displayed in from `hostContext.displayMode`. Must be listed in `availableDisplayModes`, if that is set.")}),ww=l({method:p("ui/request-display-mode"),params:l({mode:Gt.describe("The display mode being requested.")})}),ty=l({mode:Gt.describe("The display mode that was actually set. May differ from requested if not supported.")}).passthrough(),oy=R([p("model"),p("app")]).describe("Tool visibility scope - who can access the tool."),ny=l({type:a().describe('Kind of entrypoint. The specification defines `"global"`\nand `"thread"`. Hosts ignore the types that they do not support.')}).passthrough(),xw=l({type:p("global")}),Tw=l({type:p("thread")}),Pw=l({resourceUri:a().optional(),visibility:V(oy).optional().describe(`Who can access this tool. Default: ["model", "app"]
 - "model": Tool visible to and callable by the agent
 - "app": Tool callable by the app from this server only`),entrypoints:V(ny).optional().describe("Ways for the user to open this tool's view from the host's own UI.\nOnly has an effect on a tool that declares a UI resource.\nTo ignore malformed entries as the specification requires, read it with the\nSDK's `getToolEntrypoints()`: `McpUiToolMetaSchema` rejects the whole object for one."),csp:Es().optional(),permissions:Es().optional()}),Ew=l({mimeTypes:V(a()).optional().describe('Array of supported MIME types for UI resources.\nMust include `"text/html;profile=mcp-app"` for MCP Apps support.')}),kw=l({method:p("ui/download-file"),params:l({contents:V(R([jo,Zo])).describe("Resource contents to download — embedded (inline data) or linked (host fetches). Uses standard MCP resource types.")})}),Cw=l({method:p("ui/message"),params:l({role:p("user").describe('Message role, currently only "user" is supported.'),content:V(Ke).describe("Message content blocks (text, image, etc.).")})}),$w=l({method:p("ui/notifications/sandbox-resource-ready"),params:l({html:a().describe("HTML content to load into the inner iframe."),sandbox:a().optional().describe("Optional override for the inner iframe's sandbox attribute."),csp:Iu.optional().describe("CSP configuration from resource metadata."),permissions:Ou.optional().describe("Sandbox permissions from resource metadata.")})}),ry=l({method:p("ui/notifications/tool-result"),params:Kt.describe("Standard MCP tool execution result.")}),vf=l({toolInfo:l({id:Ae.optional().describe("JSON-RPC id of the tools/call request."),tool:Wt.describe("Tool definition including name, inputSchema, etc.")}).optional().describe("Metadata of the tool call that instantiated this App."),theme:jb.optional().describe("Current color theme preference."),styles:Wb.optional().describe("Style configuration for theming the app."),displayMode:Gt.optional().describe("How the UI is currently displayed."),availableDisplayModes:V(Gt).optional().describe("Display modes the host supports."),containerDimensions:R([l({height:b().describe("Fixed container height in pixels.")}),l({maxHeight:R([b(),Ps()]).optional().describe("Maximum container height in pixels.")})]).and(R([l({width:b().describe("Fixed container width in pixels.")}),l({maxWidth:R([b(),Ps()]).optional().describe("Maximum container width in pixels.")})])).optional().describe(`Container dimensions. Represents the dimensions of the iframe or other
-container holding the app. Specify either width or maxWidth, and either height or maxHeight.`),locale:a().optional().describe("User's language and region preference in BCP 47 format."),timeZone:a().optional().describe("User's timezone in IANA format."),userAgent:a().optional().describe("Host application identifier."),platform:R([p("web"),p("desktop"),p("mobile")]).optional().describe("Platform type for responsive design decisions."),deviceCapabilities:l({touch:v().optional().describe("Whether the device supports touch input."),hover:v().optional().describe("Whether the device supports hover interactions.")}).optional().describe("Device input capabilities."),safeAreaInsets:l({top:b().describe("Top safe area inset in pixels."),right:b().describe("Right safe area inset in pixels."),bottom:b().describe("Bottom safe area inset in pixels."),left:b().describe("Left safe area inset in pixels.")}).optional().describe("Mobile safe area boundaries in pixels."),viewState:k(a(),T().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")).optional().nullable().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")}).passthrough(),sy=l({method:p("ui/notifications/host-context-changed"),params:vf.describe("Partial context update containing only changed fields.")}),Iw=l({method:p("ui/update-model-context"),params:l({content:V(Ke).optional().describe("Context content blocks (text, image, etc.)."),structuredContent:k(a(),T().describe("Structured content for machine-readable context data.")).optional().describe("Structured content for machine-readable context data.")})}),Ow=l({method:p("ui/initialize"),params:l({appInfo:Je.describe("App identification (name and version)."),appCapabilities:ey.describe("Features and capabilities this app provides."),protocolVersion:a().describe("Protocol version this app supports.")})}),iy=l({protocolVersion:a().describe('Negotiated protocol version string (e.g., "2025-11-21").'),hostInfo:Je.describe("Host application identification and version."),hostCapabilities:Xb.describe("Features and capabilities provided by the host."),hostContext:vf.describe("Rich context about the host environment.")}).passthrough(),ay={target:"draft-2020-12"};async function Eu(e,t){let o=e["~standard"];if(o.jsonSchema)return o.jsonSchema[t](ay);throw Error(`Schema (vendor: ${o.vendor}) does not implement Standard JSON Schema (~standard.jsonSchema). Use a library that does (zod v4, ArkType, Valibot) or wrap your schema accordingly.`)}async function bf(e,t,o=""){let n=await e["~standard"].validate(t);if(n.issues){let r=n.issues.map(s=>{let i=s.path?.map(c=>typeof c=="object"?c.key:c).join(".");return i?`${i}: ${s.message}`:s.message}).join("; ");throw Error(o+r)}return n.value}function wf(e){let t=document.documentElement;t.setAttribute("data-theme",e),t.style.colorScheme=e}function xf(e,t=document.documentElement){for(let[o,n]of Object.entries(e))n!==void 0&&t.style.setProperty(o,n)}function cy(e,t){let o={...e,...t};return t.experimental!==void 0&&(o.experimental={...e.experimental,...t.experimental}),t.tools!==void 0&&(o.tools={...e.tools,...t.tools}),o}var Ma=class e extends xu{_appInfo;_appCapabilities;options;_hostCapabilities;_hostInfo;_hostContext;_viewStateSaves=0;_lastStoredViewStateSave=0;_registeredTools={};_webMcpMirrors=new Map;_webMcpCallCount=0;_webMcpWatched;_initializedSent=!1;_registeredEvents=new Set;_events=new ku;_methods=new Cu;setRequestHandler=(...t)=>{let[o,...n]=Sf("request",t)??t;this._methods.claim(o,"setRequestHandler"),super.setRequestHandler.call(this,o,...n)};setNotificationHandler=(...t)=>{let[o,...n]=Sf("notification",t)??t;this._methods.claim(o,"setNotificationHandler"),super.setNotificationHandler.call(this,o,...n)};removeRequestHandler=t=>{this._methods.release(t),super.removeRequestHandler(t)};removeNotificationHandler=t=>{this._methods.release(t),super.removeNotificationHandler(t)};replaceRequestHandler=(t,...o)=>{this._methods.replace(t),super.setRequestHandler.call(this,t,...o)};_assertInitialized(t){if(this._initializedSent)return;let o=`[ext-apps] App.${t}() called before connect() completed the ui/initialize handshake. Await app.connect() before calling this method, or move data loading to an ontoolresult handler.`;if(this.options?.strict)throw Error(o);console.warn(`${o}. This will throw in a future release.`)}eventSchemas={toolinput:Fb,toolinputpartial:Bb,toolresult:ry,toolcancelled:Vb,hostcontextchanged:sy};static ONE_SHOT_EVENTS=new Set(["toolinput","toolinputpartial","toolresult","toolcancelled"]);_everHadListener=new Set;_assertHandlerTiming(t){if(!e.ONE_SHOT_EVENTS.has(t)||this._everHadListener.has(t)||(this._everHadListener.add(t),!this._initializedSent))return;let o=`[ext-apps] "${String(t)}" handler registered after connect() completed the ui/initialize handshake. The host may have already sent this notification. Register handlers before calling app.connect().`;if(this.options?.strict)throw Error(o);console.warn(o)}setEventHandler(t,o){o&&this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.setHandler(t,o)}addEventListener(t,o){this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.addEventListener(t,o)}removeEventListener(t,o){this._events.removeEventListener(t,o)}_ensureEventSlot(t){if(this._registeredEvents.has(t))return;let o=this.eventSchemas[t];if(!o)throw Error(`Unknown event: ${String(t)}`);this.setNotificationHandler(o.shape.method.value,{params:o.shape.params},n=>{let r=n;t==="hostcontextchanged"&&(this._hostContext={...this._hostContext,...r}),this._events.dispatch(t,r)}),this._registeredEvents.add(t)}getEventHandler(t){return this._events.getHandler(t)}warnIfRequestHandlerReplaced(t,o,n){o&&n&&console.warn(`[MCP Apps] ${t} handler replaced. Previous handler will no longer be called.`)}constructor(t,o={},n={autoResize:!0}){super(n),this._appInfo=t,this._appCapabilities=o,this.options=n,this._methods.replace("notifications/cancelled"),this._methods.replace("notifications/progress"),!n.allowUnsafeEval&&le({jitless:!0}),this.replaceRequestHandler("ping",r=>(console.log("Received ping:",r.params),{})),this.setEventHandler("hostcontextchanged",void 0)}buildContext(t){return t}registerAppCapabilities(t){if(this.transport)throw Error("Cannot register capabilities after transport is established");this._appCapabilities=cy(this._appCapabilities,t)}registerTool(t,o,n){if(this._registeredTools[t])throw Error(`Tool ${t} is already registered`);let r=this,s=()=>{r._initializedSent&&r._appCapabilities.tools?.listChanged&&r.sendToolListChanged(),r.syncWebMcpMirror(t)},i=o.inputSchema!==void 0,c={title:o.title,description:o.description,inputSchema:o.inputSchema,outputSchema:o.outputSchema,annotations:o.annotations,_meta:o._meta,enabled:!0,enable(){this.enabled=!0,s()},disable(){this.enabled=!1,s()},update(u){Object.assign(this,u),s()},remove(){r._registeredTools[t]===c&&(delete r._registeredTools[t],s())},handler:async(u,d)=>{if(!c.enabled)throw Error(`Tool ${t} is disabled`);let m;if(i){let h=c.inputSchema,S=h?await bf(h,u??{},`Invalid input for tool ${t}: `):u??{};m=await n(S,d)}else m=await n(d);return c.outputSchema&&!m.isError&&(m.structuredContent=await bf(c.outputSchema,m.structuredContent,`Invalid output for tool ${t}: `)),m}};return this._registeredTools[t]=c,!this._appCapabilities.tools&&!this.transport&&this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized(),s(),c}_toolHandlersInitialized=!1;ensureToolHandlersInitialized(){this._toolHandlersInitialized||(this._toolHandlersInitialized=!0,this.oncalltool=async(t,o)=>{let n=this._registeredTools[t.name];if(n)return n.handler(t.arguments,o);let r=await this.callWebMcpBridgedTool(t,o.mcpReq.signal);if(r)return r;throw Error(`Tool ${t.name} not found`)},this.onlisttools=async(t,o)=>{let n=await Promise.all(Object.entries(this._registeredTools).filter(([r,s])=>s.enabled).map(async([r,s])=>{let i={name:r,title:s.title,description:s.description,inputSchema:s.inputSchema?await Eu(s.inputSchema,"input"):{type:"object",properties:{}}};return s.outputSchema&&(i.outputSchema=await Eu(s.outputSchema,"output")),s.annotations&&(i.annotations=s.annotations),s._meta&&(i._meta=s._meta),i}));return n.push(...await this.listWebMcpBridgedTools()),{tools:n}})}async listWebMcpBridgedTools(){if(this.options?.webMcpBridge===!1)return[];let t=Oa();if(!t)return[];try{return(await Tu(t)).flatMap(o=>{let n=Pu(o);return n&&!this._registeredTools[n.name]?[n]:[]})}catch{return[]}}async callWebMcpBridgedTool(t,o){if(this.options?.webMcpBridge===!1||this._registeredTools[t.name])return;let n=Oa();if(!n)return;let r,s;try{if(r=await Tu(n),s=r.find(i=>{try{return i.name===t.name}catch{return!1}}),!s||!Pu(s))return}catch{return}try{let i=Mb(await n.executeTool(s,qb(r,t.arguments??{}),{signal:o}));return{content:[],structuredContent:Rf(i)?i:{result:i}}}catch(i){return{content:[{type:"text",text:Lb(i)}],isError:!0}}}syncWebMcpMirror(t){if(this._webMcpMirrors.get(t)?.abort(),this._webMcpMirrors.delete(t),this.options?.webMcpBridge===!1)return;let o=this._registeredTools[t];if(!o?.enabled)return;let n=Ib();if(!n)return;let r=new AbortController;this._webMcpMirrors.set(t,r),this.mirrorToWebMcp(t,o,n,r.signal)}async mirrorToWebMcp(t,o,n,r){try{let s=o.inputSchema?await Eu(o.inputSchema,"input"):void 0;if(r.aborted)return;await n.registerTool({name:t,title:o.title,description:o.description||o.title||t,inputSchema:s,annotations:o.annotations?.readOnlyHint===void 0?void 0:{readOnlyHint:o.annotations.readOnlyHint},execute:async(i,c)=>{let u=await o.handler(i,this.buildWebMcpContext(c.signal));if(u.isError)throw Error(Ob(u));return u.structuredContent??{content:u.content}}},{signal:r})}catch(s){r.aborted||console.warn(`[MCP Apps] Tool "${t}" could not be mirrored into document.modelContext:`,s)}}buildWebMcpContext(t){return{mcpReq:{id:`webmcp-${++this._webMcpCallCount}`,method:"tools/call",signal:t,requestState:()=>{},send:(...o)=>this.request(...o),notify:o=>this.notification(o)}}}watchWebMcpToolChanges(){if(this.options?.webMcpBridge===!1)return;let t=Oa();if(!t||t===this._webMcpWatched?.consumer)return;let o=()=>{this.transport&&this._initializedSent&&this._appCapabilities.tools?.listChanged&&this.sendToolListChanged()};this.unwatchWebMcpToolChanges();try{t.addEventListener("toolchange",o),this._webMcpWatched={consumer:t,listener:o}}catch{this._webMcpWatched=void 0}}unwatchWebMcpToolChanges(){try{this._webMcpWatched?.consumer.removeEventListener("toolchange",this._webMcpWatched.listener)}catch{}this._webMcpWatched=void 0}_onclose(){this.unwatchWebMcpToolChanges();for(let t of this._webMcpMirrors.values())t.abort();this._webMcpMirrors.clear(),super._onclose()}async sendToolListChanged(t={}){this._assertInitialized("sendToolListChanged"),await this.notification({method:"notifications/tools/list_changed",params:t})}getHostCapabilities(){return this._hostCapabilities}getHostVersion(){return this._hostInfo}getHostContext(){return this._hostContext}get ontoolinput(){return this.getEventHandler("toolinput")}set ontoolinput(t){this.setEventHandler("toolinput",t)}get ontoolinputpartial(){return this.getEventHandler("toolinputpartial")}set ontoolinputpartial(t){this.setEventHandler("toolinputpartial",t)}get ontoolresult(){return this.getEventHandler("toolresult")}set ontoolresult(t){this.setEventHandler("toolresult",t)}get ontoolcancelled(){return this.getEventHandler("toolcancelled")}set ontoolcancelled(t){this.setEventHandler("toolcancelled",t)}get onhostcontextchanged(){return this.getEventHandler("hostcontextchanged")}set onhostcontextchanged(t){this.setEventHandler("hostcontextchanged",t)}_onteardown;get onteardown(){return this._onteardown}set onteardown(t){this.warnIfRequestHandlerReplaced("onteardown",this._onteardown,t),this._onteardown=t,this.replaceRequestHandler("ui/resource-teardown",{params:Gb.shape.params,result:Yb},(o,n)=>{if(!this._onteardown)throw Error("No onteardown handler set");return this._onteardown(o,n)})}_oncalltool;get oncalltool(){return this._oncalltool}set oncalltool(t){this.warnIfRequestHandlerReplaced("oncalltool",this._oncalltool,t),this._oncalltool=t,this.replaceRequestHandler("tools/call",(o,n)=>{if(!this._oncalltool)throw Error("No oncalltool handler set");return this._oncalltool(o.params,n)})}_onlisttools;get onlisttools(){return this._onlisttools}set onlisttools(t){this.warnIfRequestHandlerReplaced("onlisttools",this._onlisttools,t),this._onlisttools=t,this.replaceRequestHandler("tools/list",(o,n)=>{if(!this._onlisttools)throw Error("No onlisttools handler set");return this._onlisttools(o.params,n)})}assertCapabilityForMethod(t){switch(t){case"sampling/createMessage":if(!this._hostCapabilities?.sampling)throw Error(`Host does not support sampling (required for ${t})`);break}}assertRequestHandlerCapability(t){switch(t){case"tools/call":case"tools/list":if(!this._appCapabilities.tools)throw Error(`Client does not support tool capability (required for ${t})`);return;default:return}}assertNotificationCapability(t){}async callServerTool(t,o){if(this._assertInitialized("callServerTool"),typeof t=="string")throw Error(`callServerTool() expects an object as its first argument, but received a string ("${t}"). Did you mean: callServerTool({ name: "${t}", arguments: { ... } })?`);return await this.request({method:"tools/call",params:t},{onprogress:()=>{},resetTimeoutOnProgress:!0,...o})}async readServerResource(t,o){return this._assertInitialized("readServerResource"),await this.request({method:"resources/read",params:t},o)}async listServerResources(t,o){return this._assertInitialized("listServerResources"),await this.request({method:"resources/list",params:t},o)}async createSamplingMessage(t,o){return this._assertInitialized("createSamplingMessage"),await this.request({method:"sampling/createMessage",params:t},o)}sendMessage(t,o){return this._assertInitialized("sendMessage"),this.request({method:"ui/message",params:t},Qb,o)}sendLog(t){return this.notification({method:"notifications/message",params:t})}updateModelContext(t,o){return this._assertInitialized("updateModelContext"),this.request({method:"ui/update-model-context",params:t},Jt,o)}async setViewState(t,o){if(this._assertInitialized("setViewState"),!this._hostCapabilities?.viewState)throw Error("Host does not support saving view state (required for ui/set-view-state)");if(this._hostCapabilities.viewState.readOnly)throw Error("View state is read-only");let n=++this._viewStateSaves,r=JSON.parse(JSON.stringify(t)),s=await this.request({method:"ui/set-view-state",params:{state:r}},Kb,o);return n<this._lastStoredViewStateSave||(this._lastStoredViewStateSave=n,this._hostContext={...this._hostContext,viewState:r}),s}openLink(t,o){return this._assertInitialized("openLink"),this.request({method:"ui/open-link",params:t},Db,o)}sendOpenLink=this.openLink;downloadFile(t,o){return this._assertInitialized("downloadFile"),this.request({method:"ui/download-file",params:t},Hb,o)}requestTeardown(t={}){return this.notification({method:"ui/notifications/request-teardown",params:t})}requestDisplayMode(t,o){return this._assertInitialized("requestDisplayMode"),this.request({method:"ui/request-display-mode",params:t},ty,o)}sendSizeChanged(t){return this.notification({method:"ui/notifications/size-changed",params:t})}setupSizeChangedNotifications(){let t=!1,o=0,n=0,r=()=>{t||(t=!0,requestAnimationFrame(()=>{t=!1;let i=document.documentElement,c=i.style.height;i.style.height="max-content";let u=Math.ceil(i.getBoundingClientRect().height);i.style.height=c;let d=Math.ceil(window.innerWidth);(d!==o||u!==n)&&(o=d,n=u,this.sendSizeChanged({width:d,height:u}))}))};r();let s=new ResizeObserver(r);return s.observe(document.documentElement),s.observe(document.body),()=>s.disconnect()}async connect(t=new $u(window.parent,window.parent),o){if(this.transport)throw Error("App is already connected. Call close() before connecting again.");if(this._initializedSent=!1,this.options?.webMcpBridge!==!1&&(this._toolHandlersInitialized||!(this.oncalltool||this.onlisttools))){let n=Oa();(n?await Tu(n).catch(()=>[]):[]).some(r=>Pu(r))&&(this._appCapabilities.tools||this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized())}try{await super.connect(t);let n=await this.request({method:"ui/initialize",params:{appCapabilities:this._appCapabilities,appInfo:this._appInfo,protocolVersion:Cb}},iy,o);if(n===void 0)throw Error(`Server sent invalid initialize result: ${n}`);this._hostCapabilities=n.hostCapabilities,this._hostInfo=n.hostInfo,this._hostContext=n.hostContext,await this.notification({method:"ui/notifications/initialized"}),this._initializedSent=!0,this.watchWebMcpToolChanges();for(let r of Object.keys(this._registeredTools))this.syncWebMcpMirror(r);this.options?.autoResize&&this.setupSizeChangedNotifications()}catch(n){throw this.close(),n}}};var Tf={name:"harnesscue",version:"0.2.0-rc.2",description:"极简本地优先的多 Harness MCP 调度桥（HarnessCue）",license:"Apache-2.0",private:!0,type:"module",packageManager:"pnpm@11.5.0",engines:{node:">=24.22.1"},bin:{harnesscue:"./src/cli.ts"},scripts:{mcp:"node src/cli.ts",doctor:"node src/cli.ts --doctor","build:ui":"node scripts/build-ui.ts",check:"tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && node scripts/build-ui.ts --check",test:'node --test --test-isolation=none "test/**/*.test.ts"'},dependencies:{"smol-toml":"^1.9.1",yaml:"^2.9.1"},devDependencies:{"@modelcontextprotocol/ext-apps":"^2.2.0","@types/node":"24.12.4",esbuild:"^0.28.2",typescript:"6.0.3"}};var Pf=Tf.version;var wr={codex:"Codex",claude:"Claude Code",copilot:"GitHub Copilot CLI",dsh:"DeepSeek Harness",antigravity:"Antigravity"};var ly=["low","medium","high","xhigh","max"],jw=new RegExp("^(.+)-("+ly.join("|")+")$");var py={queued:"排队中",running:"运行中",succeeded:"已完成",failed:"失败",interrupted:"已中断",cancelled:"已取消",ready:"就绪",missing:"未发现",unverified:"未验证"},Ef={write:"写入",read:"只读",text:"纯文本"},Uo=e=>e.status==="queued"||e.status==="running";function P(e,t="",o){let n=document.createElement(e);return n.className=t,o!==void 0&&(n.textContent=o),n}function Yt(...e){let t=P("div","row");return t.append(...e),t}function Do(e,t,o=""){let n=P("button",o,e);return n.onclick=t,n}function Mu(e){return P("span","badge "+e,py[e]??e)}var Nu=e=>[e.model??"默认模型",e.effort].filter(Boolean).join(" · ");function kf(e){let t=Math.max(0,e)/1e3;return t<60?t.toFixed(1)+" 秒":Math.floor(t/60)+" 分 "+Math.floor(t%60)+" 秒"}function Cf(e){let t=e.usage;return t?"Token "+[["输入",t.inputTokens],["缓存",t.cachedInputTokens],["输出",t.outputTokens],["合计",t.totalTokens]].filter(([,n])=>n!==void 0).map(([n,r])=>n+" "+r?.toLocaleString()).join(" · "):"Token 暂无"}function Au(e){let t=P("section");return e.readOnly&&t.append(P("p","warning","当前服务为只读模式")),t}function dy(e,t){let o=e.worktree,n=P("section","worktree"),r={active:"使用中",retained:"已保留",removed:"已清理",failed:"异常"}[o.status],s=Yt(P("strong","","Worktree · "+r),P("code","","基线 "+o.base_commit.slice(0,10)));if(n.append(s,P("p","path",o.worktree_path)),o.error&&n.append(P("p","error",o.error)),e.cleanup_incomplete&&n.append(P("p","warning","进程清理未确认，已阻止重叠写入和自动清理。")),o.status!=="active"){if(n.append(P("p","meta","变更文件 "+o.changed_files_total+" 项")),o.changed_files.length){let i=P("ul");for(let c of o.changed_files)i.append(P("li","path",c));n.append(i)}o.diff_stat&&n.append(P("pre","",o.diff_stat)),o.diff_truncated&&n.append(P("p","meta","变更摘要可能不完整。"))}return t&&!Uo(e)&&o.status==="retained"&&!e.cleanup_incomplete&&n.append(Do("清理 Worktree",()=>t(o.worktree_id),"danger")),n}function $f(e,t,o,n){let r=Au(e),s=P("div","stats"),i=e.tasks.filter(Uo).length,c=e.tasks.filter(z=>z.status==="succeeded").length,u=e.tasks.filter(z=>["failed","interrupted"].includes(z.status)).length;for(let[z,I,N]of[["近期",e.tasks.length,""],["活跃",i,"running"],["完成",c,"succeeded"],["异常",u,"failed"]]){let Q=P("div","stat");Q.append(P("span","meta",z),P("strong",N,String(I))),s.append(Q)}r.append(s);let d=P("div","split"),m=P("div","panel list"),h=e.detail,S=h&&!e.tasks.some(z=>z.task_id===h.task_id)?[h,...e.tasks]:e.tasks;for(let z of S){let I=z.task_id,N=Do("",()=>t(I),"task");N.dataset.id=I,N.setAttribute("aria-current",String(I===h?.task_id)),N.append(Yt(P("strong","",wr[z.harness]),Mu(z.status)),P("span","sub",Nu(z)),P("span","meta",[I.slice(0,8),z.isolation==="worktree"?"Worktree":Ef[z.effective_mode],kf(z.duration_ms)].join(" · ")),P("span","meta",Cf(z))),m.append(N)}S.length||m.append(P("p","empty","暂无任务"));let f=P("article","panel");if(d.append(m,f),r.append(d),!h)return f.append(P("p","empty",S.length?"未找到所选任务，请重新选择。":"任务启动后，活动和结果会显示在这里。")),r;let _=Yt(P("h2","",wr[h.harness]),Mu(h.status));Uo(h)&&_.append(Do("取消任务",()=>o(h.task_id),"danger"));let x=h.mode===h.effective_mode?Ef[h.mode]:"只读 → 纯文本";f.append(_,P("p","sub",Nu(h)+" · "+x),P("p","path",h.cwd),P("p","meta",h.task_id),P("p","meta",new Date(h.created_at).toLocaleString()+" · "+kf(h.duration_ms)),P("p","meta",Cf(h))),h.worktree&&f.append(dy(h,e.readOnly?void 0:n)),h.warning&&f.append(P("p","warning",h.warning)),h.error&&f.append(P("p","error",h.error)),h.truncated&&f.append(P("p","warning","内容已截断，仅展示部分活动或回复。"));let y=P("div","timeline");for(let z of h.activity??[]){let I=P("div","event "+z.kind);I.append(P("time","",new Date(z.at).toLocaleTimeString()),P("strong","",z.label)),z.detail&&I.append(P("p","",z.detail)),y.append(I)}return y.childElementCount?f.append(P("h3","","近期活动与思考"),y):f.append(P("p","sub",h.phase??"暂无活动记录")),h.reply&&f.append(P("h3","","任务回复"),P("pre","",h.reply)),r}function If(e,t){let o=Au(e),n=Yt(P("h2","","本机入口"),Do("刷新扫描",t));n.classList.add("tools"),o.append(n);for(let r of e.harnesses){let s=P("details"),i=P("summary");s.dataset.id=r.id,i.append(P("strong","",wr[r.id]),Mu(r.status),P("span","meta","  "+(r.version??"")+" · "+r.models.length+" 个模型")),s.append(i,P("p","path",r.path??"无可用入口"));let c=r.capabilities;for(let u of[c.supportsWorkspaceRead?"目录只读":"只读降级为纯文本",c.supportsWrite?e.readOnly?"CLI 支持写入，服务已禁用":"支持写入":"禁止写入",c.supportsSessionResume?"可续接":"不支持续接"])s.append(P("span","chip",u));r.note&&s.append(P("p","sub",r.note)),s.append(P("p","sub",c.sessionNote)),r.configuredModel&&s.append(P("p","sub","默认模型 · "+r.configuredModel));for(let u of r.models){let d=r.reasoning[u]?.levels??r.cliEfforts,m=Yt(P("code","",u),P("span","meta",c.supportsEffort&&d.length?d.join(" / "):"无可选强度"));m.classList.add("model"),s.append(m)}r.truncated&&s.append(P("p","meta","模型目录已截断")),o.append(s)}return o}function Of(e,t){let o=Au(e),n=Yt(P("h2","","会话绑定"));e.readOnly||n.append(Do("全部重置",()=>t(),"danger")),n.classList.add("tools"),e.sessions.length?o.append(n):o.append(P("p","empty","暂无绑定会话"));for(let r of e.sessions){let s=P("article","panel"),i=Do(r.masked?"标识已脱敏":"重置会话",()=>t(r));i.disabled=!!r.masked;let c=Yt(P("h2","",r.session_key));e.readOnly||c.append(i),s.append(c,P("p","sub",wr[r.harness]+" · "+Nu(r)),P("p","path",r.cwd),P("p","meta","更新于 "+new Date(r.updated_at).toLocaleString())),o.append(s)}return o}var xt=new Ma({name:"HarnessCue Monitor",version:Pf}),Rt=document.querySelector("main"),my=document.querySelector("#status"),Mf=document.querySelector("#notice"),Af=document.querySelector("#refresh"),qa=document.querySelector("#auto"),vt=document.querySelector("dialog"),qf=document.querySelectorAll("nav button"),xr="tasks",Na,qe,Aa=!1,wt=!1,Le=!1,Tr,qu="",Xt=0;function Lf(e){e?.theme&&wf(e.theme),e?.styles?.variables&&xf(e.styles.variables)}function Pr(e=""){Mf.hidden=!e,Mf.textContent=e}function Lu(e){Pr(e instanceof Error?e.message:"请求失败，请手动刷新。")}function Ye(){clearTimeout(Tr);let e=Aa&&!Le&&!wt&&qa.checked&&!document.hidden&&!vt.open,t=qe?.tasks.some(Uo)||qe?.detail&&Uo(qe.detail),o=wt?"更新中…":e?t?"每 2.5 秒更新":"空闲 · 每 30 秒更新":"自动刷新已暂停";my.textContent=[o,qu&&"更新于 "+qu,qe?.truncated&&"快照已截断"].filter(Boolean).join("  ·  "),Af.disabled=!Aa||wt||Le,e&&(Tr=window.setTimeout(()=>{Xe()},t?2500:3e4))}function ju(e,t){wt||Le||(vt.querySelector("p").textContent=e,vt.querySelector("#proceed").onclick=()=>{vt.close(),t()},vt.showModal(),Ye())}function hy(e){let t=e?{session_key:e.session_key,harness:e.harness,cwd:e.cwd}:{};ju(e?"重置 "+e.session_key+" 在 "+e.cwd+" 的会话绑定？":"重置所有会话绑定？包括未在当前快照显示的绑定。",()=>{Xe("harness_sessions",{action:"reset",...t})})}function fy(e){ju("取消任务 "+e+"？已写入的文件将保留。",()=>{Xe("harness_cancel",{task_id:e})})}function gy(e){ju("清理 "+e+"？将永久丢弃此 Worktree 内的未保存改动、未跟踪文件和未保留的提交，请先保存需要的内容。",()=>{Xe("harness_worktrees",{action:"remove",worktree_id:e,force:!0})})}function Zu(){for(let u of qf)u.setAttribute("aria-pressed",String(u.dataset.tab===xr));if(!qe)return;let e=new Set([...Rt.querySelectorAll("details[open]")].map(u=>u.getAttribute("data-id"))),t=Rt.querySelector(".list")?.scrollTop??0,o=Rt.querySelector(".timeline"),n=!o||o.scrollHeight-o.clientHeight-o.scrollTop<12,r=document.activeElement instanceof HTMLElement?document.activeElement.dataset.id:void 0,s=xr==="tasks"?$f(qe,u=>{wt||(Na=u,Xe())},fy,gy):xr==="harnesses"?If(qe,()=>{Xe("scan")}):Of(qe,hy);Rt.replaceChildren(s);for(let u of Rt.querySelectorAll("details"))u.open=e.has(u.dataset.id);let i=Rt.querySelector(".list");i&&(i.scrollTop=t);let c=Rt.querySelector(".timeline");if(c&&(c.scrollTop=n?c.scrollHeight:o?.scrollTop??0),r)for(let u of Rt.querySelectorAll("button[data-id]"))u.dataset.id===r&&u.focus({preventScroll:!0})}function jf(e){let t=e;if(!t||!Array.isArray(t.tasks)||!Array.isArray(t.harnesses)||!Array.isArray(t.sessions))throw new Error("未收到有效的结构化快照。");qe=t,qu=new Date().toLocaleTimeString(),Zu()}async function Nf(e,t){let o=await xt.callServerTool({name:e,arguments:t});if(o.isError){let r=o.content.find(s=>s.type==="text");throw new Error(r?.type==="text"?r.text:"操作未完成")}if(o.structuredContent)return o.structuredContent;let n=o.content[0];if(n?.type!=="text")throw new Error("未收到工具响应。");return JSON.parse(n.text)}async function Xe(e,t={}){if(!Aa||Le||wt)return;let o=Xt;wt=!0,Pr(),Ye();try{if(e&&e!=="scan"&&await Nf(e,t),Le||o!==Xt)return;let n=await Nf("harness_app_snapshot",{...Na?{task_id:Na}:{},...e==="scan"?{refresh_harnesses:!0}:{}});!Le&&o===Xt&&jf(n)}catch(n){Lu(n)}finally{wt=!1,Ye()}}function Zf(e){let t=e;xr=t?.tab==="sessions"||t?.tab==="harnesses"?t.tab:"tasks",Na=typeof t?.task_id=="string"?t.task_id:void 0}for(let e of qf)e.onclick=()=>{xr=e.dataset.tab,Zu()};qa.onchange=Ye;Af.onclick=()=>{Xe()};document.querySelector("#back").onclick=()=>vt.close();vt.onclose=Ye;document.addEventListener("visibilitychange",()=>{Ye(),!document.hidden&&qa.checked&&!vt.open&&Xe()});xt.ontoolinput=({arguments:e})=>{Xt++,Le=!1,Zf(e),Zu()};xt.ontoolresult=e=>{if(Xt++,e.isError){Pr("看板加载失败，请刷新。");return}try{Zf(e.structuredContent),jf(e.structuredContent),Pr()}catch(t){Lu(t)}Ye()};xt.ontoolcancelled=()=>{Le=!0,Xt++,Ye(),Pr("宿主已取消本次调用。")};xt.onhostcontextchanged=Lf;xt.onteardown=async()=>(Le=!0,Xt++,clearTimeout(Tr),{});async function Sy(){await xt.connect(),Aa=!0,Lf(xt.getHostContext()),Ye(),!qe&&!Le&&qa.checked&&!document.hidden&&(clearTimeout(Tr),Tr=window.setTimeout(()=>{Xe()},500))}Sy().catch(Lu);})();
+container holding the app. Specify either width or maxWidth, and either height or maxHeight.`),locale:a().optional().describe("User's language and region preference in BCP 47 format."),timeZone:a().optional().describe("User's timezone in IANA format."),userAgent:a().optional().describe("Host application identifier."),platform:R([p("web"),p("desktop"),p("mobile")]).optional().describe("Platform type for responsive design decisions."),deviceCapabilities:l({touch:v().optional().describe("Whether the device supports touch input."),hover:v().optional().describe("Whether the device supports hover interactions.")}).optional().describe("Device input capabilities."),safeAreaInsets:l({top:b().describe("Top safe area inset in pixels."),right:b().describe("Right safe area inset in pixels."),bottom:b().describe("Bottom safe area inset in pixels."),left:b().describe("Left safe area inset in pixels.")}).optional().describe("Mobile safe area boundaries in pixels."),viewState:k(a(),T().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")).optional().nullable().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")}).passthrough(),sy=l({method:p("ui/notifications/host-context-changed"),params:vf.describe("Partial context update containing only changed fields.")}),Iw=l({method:p("ui/update-model-context"),params:l({content:V(Ke).optional().describe("Context content blocks (text, image, etc.)."),structuredContent:k(a(),T().describe("Structured content for machine-readable context data.")).optional().describe("Structured content for machine-readable context data.")})}),Ow=l({method:p("ui/initialize"),params:l({appInfo:Je.describe("App identification (name and version)."),appCapabilities:ey.describe("Features and capabilities this app provides."),protocolVersion:a().describe("Protocol version this app supports.")})}),iy=l({protocolVersion:a().describe('Negotiated protocol version string (e.g., "2025-11-21").'),hostInfo:Je.describe("Host application identification and version."),hostCapabilities:Xb.describe("Features and capabilities provided by the host."),hostContext:vf.describe("Rich context about the host environment.")}).passthrough(),ay={target:"draft-2020-12"};async function Eu(e,t){let o=e["~standard"];if(o.jsonSchema)return o.jsonSchema[t](ay);throw Error(`Schema (vendor: ${o.vendor}) does not implement Standard JSON Schema (~standard.jsonSchema). Use a library that does (zod v4, ArkType, Valibot) or wrap your schema accordingly.`)}async function bf(e,t,o=""){let n=await e["~standard"].validate(t);if(n.issues){let r=n.issues.map(s=>{let i=s.path?.map(c=>typeof c=="object"?c.key:c).join(".");return i?`${i}: ${s.message}`:s.message}).join("; ");throw Error(o+r)}return n.value}function wf(e){let t=document.documentElement;t.setAttribute("data-theme",e),t.style.colorScheme=e}function xf(e,t=document.documentElement){for(let[o,n]of Object.entries(e))n!==void 0&&t.style.setProperty(o,n)}function cy(e,t){let o={...e,...t};return t.experimental!==void 0&&(o.experimental={...e.experimental,...t.experimental}),t.tools!==void 0&&(o.tools={...e.tools,...t.tools}),o}var Ma=class e extends xu{_appInfo;_appCapabilities;options;_hostCapabilities;_hostInfo;_hostContext;_viewStateSaves=0;_lastStoredViewStateSave=0;_registeredTools={};_webMcpMirrors=new Map;_webMcpCallCount=0;_webMcpWatched;_initializedSent=!1;_registeredEvents=new Set;_events=new ku;_methods=new Cu;setRequestHandler=(...t)=>{let[o,...n]=Sf("request",t)??t;this._methods.claim(o,"setRequestHandler"),super.setRequestHandler.call(this,o,...n)};setNotificationHandler=(...t)=>{let[o,...n]=Sf("notification",t)??t;this._methods.claim(o,"setNotificationHandler"),super.setNotificationHandler.call(this,o,...n)};removeRequestHandler=t=>{this._methods.release(t),super.removeRequestHandler(t)};removeNotificationHandler=t=>{this._methods.release(t),super.removeNotificationHandler(t)};replaceRequestHandler=(t,...o)=>{this._methods.replace(t),super.setRequestHandler.call(this,t,...o)};_assertInitialized(t){if(this._initializedSent)return;let o=`[ext-apps] App.${t}() called before connect() completed the ui/initialize handshake. Await app.connect() before calling this method, or move data loading to an ontoolresult handler.`;if(this.options?.strict)throw Error(o);console.warn(`${o}. This will throw in a future release.`)}eventSchemas={toolinput:Fb,toolinputpartial:Bb,toolresult:ry,toolcancelled:Vb,hostcontextchanged:sy};static ONE_SHOT_EVENTS=new Set(["toolinput","toolinputpartial","toolresult","toolcancelled"]);_everHadListener=new Set;_assertHandlerTiming(t){if(!e.ONE_SHOT_EVENTS.has(t)||this._everHadListener.has(t)||(this._everHadListener.add(t),!this._initializedSent))return;let o=`[ext-apps] "${String(t)}" handler registered after connect() completed the ui/initialize handshake. The host may have already sent this notification. Register handlers before calling app.connect().`;if(this.options?.strict)throw Error(o);console.warn(o)}setEventHandler(t,o){o&&this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.setHandler(t,o)}addEventListener(t,o){this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.addEventListener(t,o)}removeEventListener(t,o){this._events.removeEventListener(t,o)}_ensureEventSlot(t){if(this._registeredEvents.has(t))return;let o=this.eventSchemas[t];if(!o)throw Error(`Unknown event: ${String(t)}`);this.setNotificationHandler(o.shape.method.value,{params:o.shape.params},n=>{let r=n;t==="hostcontextchanged"&&(this._hostContext={...this._hostContext,...r}),this._events.dispatch(t,r)}),this._registeredEvents.add(t)}getEventHandler(t){return this._events.getHandler(t)}warnIfRequestHandlerReplaced(t,o,n){o&&n&&console.warn(`[MCP Apps] ${t} handler replaced. Previous handler will no longer be called.`)}constructor(t,o={},n={autoResize:!0}){super(n),this._appInfo=t,this._appCapabilities=o,this.options=n,this._methods.replace("notifications/cancelled"),this._methods.replace("notifications/progress"),!n.allowUnsafeEval&&le({jitless:!0}),this.replaceRequestHandler("ping",r=>(console.log("Received ping:",r.params),{})),this.setEventHandler("hostcontextchanged",void 0)}buildContext(t){return t}registerAppCapabilities(t){if(this.transport)throw Error("Cannot register capabilities after transport is established");this._appCapabilities=cy(this._appCapabilities,t)}registerTool(t,o,n){if(this._registeredTools[t])throw Error(`Tool ${t} is already registered`);let r=this,s=()=>{r._initializedSent&&r._appCapabilities.tools?.listChanged&&r.sendToolListChanged(),r.syncWebMcpMirror(t)},i=o.inputSchema!==void 0,c={title:o.title,description:o.description,inputSchema:o.inputSchema,outputSchema:o.outputSchema,annotations:o.annotations,_meta:o._meta,enabled:!0,enable(){this.enabled=!0,s()},disable(){this.enabled=!1,s()},update(u){Object.assign(this,u),s()},remove(){r._registeredTools[t]===c&&(delete r._registeredTools[t],s())},handler:async(u,d)=>{if(!c.enabled)throw Error(`Tool ${t} is disabled`);let m;if(i){let h=c.inputSchema,S=h?await bf(h,u??{},`Invalid input for tool ${t}: `):u??{};m=await n(S,d)}else m=await n(d);return c.outputSchema&&!m.isError&&(m.structuredContent=await bf(c.outputSchema,m.structuredContent,`Invalid output for tool ${t}: `)),m}};return this._registeredTools[t]=c,!this._appCapabilities.tools&&!this.transport&&this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized(),s(),c}_toolHandlersInitialized=!1;ensureToolHandlersInitialized(){this._toolHandlersInitialized||(this._toolHandlersInitialized=!0,this.oncalltool=async(t,o)=>{let n=this._registeredTools[t.name];if(n)return n.handler(t.arguments,o);let r=await this.callWebMcpBridgedTool(t,o.mcpReq.signal);if(r)return r;throw Error(`Tool ${t.name} not found`)},this.onlisttools=async(t,o)=>{let n=await Promise.all(Object.entries(this._registeredTools).filter(([r,s])=>s.enabled).map(async([r,s])=>{let i={name:r,title:s.title,description:s.description,inputSchema:s.inputSchema?await Eu(s.inputSchema,"input"):{type:"object",properties:{}}};return s.outputSchema&&(i.outputSchema=await Eu(s.outputSchema,"output")),s.annotations&&(i.annotations=s.annotations),s._meta&&(i._meta=s._meta),i}));return n.push(...await this.listWebMcpBridgedTools()),{tools:n}})}async listWebMcpBridgedTools(){if(this.options?.webMcpBridge===!1)return[];let t=Oa();if(!t)return[];try{return(await Tu(t)).flatMap(o=>{let n=Pu(o);return n&&!this._registeredTools[n.name]?[n]:[]})}catch{return[]}}async callWebMcpBridgedTool(t,o){if(this.options?.webMcpBridge===!1||this._registeredTools[t.name])return;let n=Oa();if(!n)return;let r,s;try{if(r=await Tu(n),s=r.find(i=>{try{return i.name===t.name}catch{return!1}}),!s||!Pu(s))return}catch{return}try{let i=Mb(await n.executeTool(s,qb(r,t.arguments??{}),{signal:o}));return{content:[],structuredContent:Rf(i)?i:{result:i}}}catch(i){return{content:[{type:"text",text:Lb(i)}],isError:!0}}}syncWebMcpMirror(t){if(this._webMcpMirrors.get(t)?.abort(),this._webMcpMirrors.delete(t),this.options?.webMcpBridge===!1)return;let o=this._registeredTools[t];if(!o?.enabled)return;let n=Ib();if(!n)return;let r=new AbortController;this._webMcpMirrors.set(t,r),this.mirrorToWebMcp(t,o,n,r.signal)}async mirrorToWebMcp(t,o,n,r){try{let s=o.inputSchema?await Eu(o.inputSchema,"input"):void 0;if(r.aborted)return;await n.registerTool({name:t,title:o.title,description:o.description||o.title||t,inputSchema:s,annotations:o.annotations?.readOnlyHint===void 0?void 0:{readOnlyHint:o.annotations.readOnlyHint},execute:async(i,c)=>{let u=await o.handler(i,this.buildWebMcpContext(c.signal));if(u.isError)throw Error(Ob(u));return u.structuredContent??{content:u.content}}},{signal:r})}catch(s){r.aborted||console.warn(`[MCP Apps] Tool "${t}" could not be mirrored into document.modelContext:`,s)}}buildWebMcpContext(t){return{mcpReq:{id:`webmcp-${++this._webMcpCallCount}`,method:"tools/call",signal:t,requestState:()=>{},send:(...o)=>this.request(...o),notify:o=>this.notification(o)}}}watchWebMcpToolChanges(){if(this.options?.webMcpBridge===!1)return;let t=Oa();if(!t||t===this._webMcpWatched?.consumer)return;let o=()=>{this.transport&&this._initializedSent&&this._appCapabilities.tools?.listChanged&&this.sendToolListChanged()};this.unwatchWebMcpToolChanges();try{t.addEventListener("toolchange",o),this._webMcpWatched={consumer:t,listener:o}}catch{this._webMcpWatched=void 0}}unwatchWebMcpToolChanges(){try{this._webMcpWatched?.consumer.removeEventListener("toolchange",this._webMcpWatched.listener)}catch{}this._webMcpWatched=void 0}_onclose(){this.unwatchWebMcpToolChanges();for(let t of this._webMcpMirrors.values())t.abort();this._webMcpMirrors.clear(),super._onclose()}async sendToolListChanged(t={}){this._assertInitialized("sendToolListChanged"),await this.notification({method:"notifications/tools/list_changed",params:t})}getHostCapabilities(){return this._hostCapabilities}getHostVersion(){return this._hostInfo}getHostContext(){return this._hostContext}get ontoolinput(){return this.getEventHandler("toolinput")}set ontoolinput(t){this.setEventHandler("toolinput",t)}get ontoolinputpartial(){return this.getEventHandler("toolinputpartial")}set ontoolinputpartial(t){this.setEventHandler("toolinputpartial",t)}get ontoolresult(){return this.getEventHandler("toolresult")}set ontoolresult(t){this.setEventHandler("toolresult",t)}get ontoolcancelled(){return this.getEventHandler("toolcancelled")}set ontoolcancelled(t){this.setEventHandler("toolcancelled",t)}get onhostcontextchanged(){return this.getEventHandler("hostcontextchanged")}set onhostcontextchanged(t){this.setEventHandler("hostcontextchanged",t)}_onteardown;get onteardown(){return this._onteardown}set onteardown(t){this.warnIfRequestHandlerReplaced("onteardown",this._onteardown,t),this._onteardown=t,this.replaceRequestHandler("ui/resource-teardown",{params:Gb.shape.params,result:Yb},(o,n)=>{if(!this._onteardown)throw Error("No onteardown handler set");return this._onteardown(o,n)})}_oncalltool;get oncalltool(){return this._oncalltool}set oncalltool(t){this.warnIfRequestHandlerReplaced("oncalltool",this._oncalltool,t),this._oncalltool=t,this.replaceRequestHandler("tools/call",(o,n)=>{if(!this._oncalltool)throw Error("No oncalltool handler set");return this._oncalltool(o.params,n)})}_onlisttools;get onlisttools(){return this._onlisttools}set onlisttools(t){this.warnIfRequestHandlerReplaced("onlisttools",this._onlisttools,t),this._onlisttools=t,this.replaceRequestHandler("tools/list",(o,n)=>{if(!this._onlisttools)throw Error("No onlisttools handler set");return this._onlisttools(o.params,n)})}assertCapabilityForMethod(t){switch(t){case"sampling/createMessage":if(!this._hostCapabilities?.sampling)throw Error(`Host does not support sampling (required for ${t})`);break}}assertRequestHandlerCapability(t){switch(t){case"tools/call":case"tools/list":if(!this._appCapabilities.tools)throw Error(`Client does not support tool capability (required for ${t})`);return;default:return}}assertNotificationCapability(t){}async callServerTool(t,o){if(this._assertInitialized("callServerTool"),typeof t=="string")throw Error(`callServerTool() expects an object as its first argument, but received a string ("${t}"). Did you mean: callServerTool({ name: "${t}", arguments: { ... } })?`);return await this.request({method:"tools/call",params:t},{onprogress:()=>{},resetTimeoutOnProgress:!0,...o})}async readServerResource(t,o){return this._assertInitialized("readServerResource"),await this.request({method:"resources/read",params:t},o)}async listServerResources(t,o){return this._assertInitialized("listServerResources"),await this.request({method:"resources/list",params:t},o)}async createSamplingMessage(t,o){return this._assertInitialized("createSamplingMessage"),await this.request({method:"sampling/createMessage",params:t},o)}sendMessage(t,o){return this._assertInitialized("sendMessage"),this.request({method:"ui/message",params:t},Qb,o)}sendLog(t){return this.notification({method:"notifications/message",params:t})}updateModelContext(t,o){return this._assertInitialized("updateModelContext"),this.request({method:"ui/update-model-context",params:t},Jt,o)}async setViewState(t,o){if(this._assertInitialized("setViewState"),!this._hostCapabilities?.viewState)throw Error("Host does not support saving view state (required for ui/set-view-state)");if(this._hostCapabilities.viewState.readOnly)throw Error("View state is read-only");let n=++this._viewStateSaves,r=JSON.parse(JSON.stringify(t)),s=await this.request({method:"ui/set-view-state",params:{state:r}},Kb,o);return n<this._lastStoredViewStateSave||(this._lastStoredViewStateSave=n,this._hostContext={...this._hostContext,viewState:r}),s}openLink(t,o){return this._assertInitialized("openLink"),this.request({method:"ui/open-link",params:t},Db,o)}sendOpenLink=this.openLink;downloadFile(t,o){return this._assertInitialized("downloadFile"),this.request({method:"ui/download-file",params:t},Hb,o)}requestTeardown(t={}){return this.notification({method:"ui/notifications/request-teardown",params:t})}requestDisplayMode(t,o){return this._assertInitialized("requestDisplayMode"),this.request({method:"ui/request-display-mode",params:t},ty,o)}sendSizeChanged(t){return this.notification({method:"ui/notifications/size-changed",params:t})}setupSizeChangedNotifications(){let t=!1,o=0,n=0,r=()=>{t||(t=!0,requestAnimationFrame(()=>{t=!1;let i=document.documentElement,c=i.style.height;i.style.height="max-content";let u=Math.ceil(i.getBoundingClientRect().height);i.style.height=c;let d=Math.ceil(window.innerWidth);(d!==o||u!==n)&&(o=d,n=u,this.sendSizeChanged({width:d,height:u}))}))};r();let s=new ResizeObserver(r);return s.observe(document.documentElement),s.observe(document.body),()=>s.disconnect()}async connect(t=new $u(window.parent,window.parent),o){if(this.transport)throw Error("App is already connected. Call close() before connecting again.");if(this._initializedSent=!1,this.options?.webMcpBridge!==!1&&(this._toolHandlersInitialized||!(this.oncalltool||this.onlisttools))){let n=Oa();(n?await Tu(n).catch(()=>[]):[]).some(r=>Pu(r))&&(this._appCapabilities.tools||this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized())}try{await super.connect(t);let n=await this.request({method:"ui/initialize",params:{appCapabilities:this._appCapabilities,appInfo:this._appInfo,protocolVersion:Cb}},iy,o);if(n===void 0)throw Error(`Server sent invalid initialize result: ${n}`);this._hostCapabilities=n.hostCapabilities,this._hostInfo=n.hostInfo,this._hostContext=n.hostContext,await this.notification({method:"ui/notifications/initialized"}),this._initializedSent=!0,this.watchWebMcpToolChanges();for(let r of Object.keys(this._registeredTools))this.syncWebMcpMirror(r);this.options?.autoResize&&this.setupSizeChangedNotifications()}catch(n){throw this.close(),n}}};var Tf={name:"harnesscue",version:"0.2.0-rc.2",description:"极简本地优先的多 Harness MCP 调度桥（HarnessCue）",license:"Apache-2.0",private:!0,type:"module",packageManager:"pnpm@11.5.0",engines:{node:">=24.22.1"},bin:{harnesscue:"./src/cli.ts"},scripts:{mcp:"node src/cli.ts",doctor:"node src/cli.ts --doctor","build:ui":"node scripts/build-ui.ts",format:"biome format --write","format:check":"biome format",check:"biome format && tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && node scripts/build-ui.ts --check",test:'node --test --test-isolation=none "test/**/*.test.ts"'},dependencies:{"smol-toml":"^1.9.1",yaml:"^2.9.1"},devDependencies:{"@biomejs/biome":"^2.6.12","@modelcontextprotocol/ext-apps":"^2.2.0","@types/node":"24.12.4",esbuild:"^0.28.2",typescript:"6.0.3"}};var Pf=Tf.version;var wr={codex:"Codex",claude:"Claude Code",copilot:"GitHub Copilot CLI",dsh:"DeepSeek Harness",antigravity:"Antigravity"};var ly=["low","medium","high","xhigh","max"],jw=new RegExp("^(.+)-("+ly.join("|")+")$");var py={queued:"排队中",running:"运行中",succeeded:"已完成",failed:"失败",interrupted:"已中断",cancelled:"已取消",ready:"就绪",missing:"未发现",unverified:"未验证"},Ef={write:"写入",read:"只读",text:"纯文本"},Uo=e=>e.status==="queued"||e.status==="running";function P(e,t="",o){let n=document.createElement(e);return n.className=t,o!==void 0&&(n.textContent=o),n}function Yt(...e){let t=P("div","row");return t.append(...e),t}function Do(e,t,o=""){let n=P("button",o,e);return n.onclick=t,n}function Mu(e){return P("span","badge "+e,py[e]??e)}var Nu=e=>[e.model??"默认模型",e.effort].filter(Boolean).join(" · ");function kf(e){let t=Math.max(0,e)/1e3;return t<60?t.toFixed(1)+" 秒":Math.floor(t/60)+" 分 "+Math.floor(t%60)+" 秒"}function Cf(e){let t=e.usage;return t?"Token "+[["输入",t.inputTokens],["缓存",t.cachedInputTokens],["输出",t.outputTokens],["合计",t.totalTokens]].filter(([,n])=>n!==void 0).map(([n,r])=>n+" "+r?.toLocaleString()).join(" · "):"Token 暂无"}function Au(e){let t=P("section");return e.readOnly&&t.append(P("p","warning","当前服务为只读模式")),t}function dy(e,t){let o=e.worktree,n=P("section","worktree"),r={active:"使用中",retained:"已保留",removed:"已清理",failed:"异常"}[o.status],s=Yt(P("strong","","Worktree · "+r),P("code","","基线 "+o.base_commit.slice(0,10)));if(n.append(s,P("p","path",o.worktree_path)),o.error&&n.append(P("p","error",o.error)),e.cleanup_incomplete&&n.append(P("p","warning","进程清理未确认，已阻止重叠写入和自动清理。")),o.status!=="active"){if(n.append(P("p","meta","变更文件 "+o.changed_files_total+" 项")),o.changed_files.length){let i=P("ul");for(let c of o.changed_files)i.append(P("li","path",c));n.append(i)}o.diff_stat&&n.append(P("pre","",o.diff_stat)),o.diff_truncated&&n.append(P("p","meta","变更摘要可能不完整。"))}return t&&!Uo(e)&&o.status==="retained"&&!e.cleanup_incomplete&&n.append(Do("清理 Worktree",()=>t(o.worktree_id),"danger")),n}function $f(e,t,o,n){let r=Au(e),s=P("div","stats"),i=e.tasks.filter(Uo).length,c=e.tasks.filter(z=>z.status==="succeeded").length,u=e.tasks.filter(z=>["failed","interrupted"].includes(z.status)).length;for(let[z,I,N]of[["近期",e.tasks.length,""],["活跃",i,"running"],["完成",c,"succeeded"],["异常",u,"failed"]]){let Q=P("div","stat");Q.append(P("span","meta",z),P("strong",N,String(I))),s.append(Q)}r.append(s);let d=P("div","split"),m=P("div","panel list"),h=e.detail,S=h&&!e.tasks.some(z=>z.task_id===h.task_id)?[h,...e.tasks]:e.tasks;for(let z of S){let I=z.task_id,N=Do("",()=>t(I),"task");N.dataset.id=I,N.setAttribute("aria-current",String(I===h?.task_id)),N.append(Yt(P("strong","",wr[z.harness]),Mu(z.status)),P("span","sub",Nu(z)),P("span","meta",[I.slice(0,8),z.isolation==="worktree"?"Worktree":Ef[z.effective_mode],kf(z.duration_ms)].join(" · ")),P("span","meta",Cf(z))),m.append(N)}S.length||m.append(P("p","empty","暂无任务"));let f=P("article","panel");if(d.append(m,f),r.append(d),!h)return f.append(P("p","empty",S.length?"未找到所选任务，请重新选择。":"任务启动后，活动和结果会显示在这里。")),r;let _=Yt(P("h2","",wr[h.harness]),Mu(h.status));Uo(h)&&_.append(Do("取消任务",()=>o(h.task_id),"danger"));let x=h.mode===h.effective_mode?Ef[h.mode]:"只读 → 纯文本";f.append(_,P("p","sub",Nu(h)+" · "+x),P("p","path",h.cwd),P("p","meta",h.task_id),P("p","meta",new Date(h.created_at).toLocaleString()+" · "+kf(h.duration_ms)),P("p","meta",Cf(h))),h.worktree&&f.append(dy(h,e.readOnly?void 0:n)),h.warning&&f.append(P("p","warning",h.warning)),h.error&&f.append(P("p","error",h.error)),h.truncated&&f.append(P("p","warning","内容已截断，仅展示部分活动或回复。"));let y=P("div","timeline");for(let z of h.activity??[]){let I=P("div","event "+z.kind);I.append(P("time","",new Date(z.at).toLocaleTimeString()),P("strong","",z.label)),z.detail&&I.append(P("p","",z.detail)),y.append(I)}return y.childElementCount?f.append(P("h3","","近期活动与思考"),y):f.append(P("p","sub",h.phase??"暂无活动记录")),h.reply&&f.append(P("h3","","任务回复"),P("pre","",h.reply)),r}function If(e,t){let o=Au(e),n=Yt(P("h2","","本机入口"),Do("刷新扫描",t));n.classList.add("tools"),o.append(n);for(let r of e.harnesses){let s=P("details"),i=P("summary");s.dataset.id=r.id,i.append(P("strong","",wr[r.id]),Mu(r.status),P("span","meta","  "+(r.version??"")+" · "+r.models.length+" 个模型")),s.append(i,P("p","path",r.path??"无可用入口"));let c=r.capabilities;for(let u of[c.supportsWorkspaceRead?"目录只读":"只读降级为纯文本",c.supportsWrite?e.readOnly?"CLI 支持写入，服务已禁用":"支持写入":"禁止写入",c.supportsSessionResume?"可续接":"不支持续接"])s.append(P("span","chip",u));r.note&&s.append(P("p","sub",r.note)),s.append(P("p","sub",c.sessionNote)),r.configuredModel&&s.append(P("p","sub","默认模型 · "+r.configuredModel));for(let u of r.models){let d=r.reasoning[u]?.levels??r.cliEfforts,m=Yt(P("code","",u),P("span","meta",c.supportsEffort&&d.length?d.join(" / "):"无可选强度"));m.classList.add("model"),s.append(m)}r.truncated&&s.append(P("p","meta","模型目录已截断")),o.append(s)}return o}function Of(e,t){let o=Au(e),n=Yt(P("h2","","会话绑定"));e.readOnly||n.append(Do("全部重置",()=>t(),"danger")),n.classList.add("tools"),e.sessions.length?o.append(n):o.append(P("p","empty","暂无绑定会话"));for(let r of e.sessions){let s=P("article","panel"),i=Do(r.masked?"标识已脱敏":"重置会话",()=>t(r));i.disabled=!!r.masked;let c=Yt(P("h2","",r.session_key));e.readOnly||c.append(i),s.append(c,P("p","sub",wr[r.harness]+" · "+Nu(r)),P("p","path",r.cwd),P("p","meta","更新于 "+new Date(r.updated_at).toLocaleString())),o.append(s)}return o}var xt=new Ma({name:"HarnessCue Monitor",version:Pf}),Rt=document.querySelector("main"),my=document.querySelector("#status"),Mf=document.querySelector("#notice"),Af=document.querySelector("#refresh"),qa=document.querySelector("#auto"),vt=document.querySelector("dialog"),qf=document.querySelectorAll("nav button"),xr="tasks",Na,qe,Aa=!1,wt=!1,Le=!1,Tr,qu="",Xt=0;function Lf(e){e?.theme&&wf(e.theme),e?.styles?.variables&&xf(e.styles.variables)}function Pr(e=""){Mf.hidden=!e,Mf.textContent=e}function Lu(e){Pr(e instanceof Error?e.message:"请求失败，请手动刷新。")}function Ye(){clearTimeout(Tr);let e=Aa&&!Le&&!wt&&qa.checked&&!document.hidden&&!vt.open,t=qe?.tasks.some(Uo)||qe?.detail&&Uo(qe.detail),o=wt?"更新中…":e?t?"每 2.5 秒更新":"空闲 · 每 30 秒更新":"自动刷新已暂停";my.textContent=[o,qu&&"更新于 "+qu,qe?.truncated&&"快照已截断"].filter(Boolean).join("  ·  "),Af.disabled=!Aa||wt||Le,e&&(Tr=window.setTimeout(()=>{Xe()},t?2500:3e4))}function ju(e,t){wt||Le||(vt.querySelector("p").textContent=e,vt.querySelector("#proceed").onclick=()=>{vt.close(),t()},vt.showModal(),Ye())}function hy(e){let t=e?{session_key:e.session_key,harness:e.harness,cwd:e.cwd}:{};ju(e?"重置 "+e.session_key+" 在 "+e.cwd+" 的会话绑定？":"重置所有会话绑定？包括未在当前快照显示的绑定。",()=>{Xe("harness_sessions",{action:"reset",...t})})}function fy(e){ju("取消任务 "+e+"？已写入的文件将保留。",()=>{Xe("harness_cancel",{task_id:e})})}function gy(e){ju("清理 "+e+"？将永久丢弃此 Worktree 内的未保存改动、未跟踪文件和未保留的提交，请先保存需要的内容。",()=>{Xe("harness_worktrees",{action:"remove",worktree_id:e,force:!0})})}function Zu(){for(let u of qf)u.setAttribute("aria-pressed",String(u.dataset.tab===xr));if(!qe)return;let e=new Set([...Rt.querySelectorAll("details[open]")].map(u=>u.getAttribute("data-id"))),t=Rt.querySelector(".list")?.scrollTop??0,o=Rt.querySelector(".timeline"),n=!o||o.scrollHeight-o.clientHeight-o.scrollTop<12,r=document.activeElement instanceof HTMLElement?document.activeElement.dataset.id:void 0,s=xr==="tasks"?$f(qe,u=>{wt||(Na=u,Xe())},fy,gy):xr==="harnesses"?If(qe,()=>{Xe("scan")}):Of(qe,hy);Rt.replaceChildren(s);for(let u of Rt.querySelectorAll("details"))u.open=e.has(u.dataset.id);let i=Rt.querySelector(".list");i&&(i.scrollTop=t);let c=Rt.querySelector(".timeline");if(c&&(c.scrollTop=n?c.scrollHeight:o?.scrollTop??0),r)for(let u of Rt.querySelectorAll("button[data-id]"))u.dataset.id===r&&u.focus({preventScroll:!0})}function jf(e){let t=e;if(!t||!Array.isArray(t.tasks)||!Array.isArray(t.harnesses)||!Array.isArray(t.sessions))throw new Error("未收到有效的结构化快照。");qe=t,qu=new Date().toLocaleTimeString(),Zu()}async function Nf(e,t){let o=await xt.callServerTool({name:e,arguments:t});if(o.isError){let r=o.content.find(s=>s.type==="text");throw new Error(r?.type==="text"?r.text:"操作未完成")}if(o.structuredContent)return o.structuredContent;let n=o.content[0];if(n?.type!=="text")throw new Error("未收到工具响应。");return JSON.parse(n.text)}async function Xe(e,t={}){if(!Aa||Le||wt)return;let o=Xt;wt=!0,Pr(),Ye();try{if(e&&e!=="scan"&&await Nf(e,t),Le||o!==Xt)return;let n=await Nf("harness_app_snapshot",{...Na?{task_id:Na}:{},...e==="scan"?{refresh_harnesses:!0}:{}});!Le&&o===Xt&&jf(n)}catch(n){Lu(n)}finally{wt=!1,Ye()}}function Zf(e){let t=e;xr=t?.tab==="sessions"||t?.tab==="harnesses"?t.tab:"tasks",Na=typeof t?.task_id=="string"?t.task_id:void 0}for(let e of qf)e.onclick=()=>{xr=e.dataset.tab,Zu()};qa.onchange=Ye;Af.onclick=()=>{Xe()};document.querySelector("#back").onclick=()=>vt.close();vt.onclose=Ye;document.addEventListener("visibilitychange",()=>{Ye(),!document.hidden&&qa.checked&&!vt.open&&Xe()});xt.ontoolinput=({arguments:e})=>{Xt++,Le=!1,Zf(e),Zu()};xt.ontoolresult=e=>{if(Xt++,e.isError){Pr("看板加载失败，请刷新。");return}try{Zf(e.structuredContent),jf(e.structuredContent),Pr()}catch(t){Lu(t)}Ye()};xt.ontoolcancelled=()=>{Le=!0,Xt++,Ye(),Pr("宿主已取消本次调用。")};xt.onhostcontextchanged=Lf;xt.onteardown=async()=>(Le=!0,Xt++,clearTimeout(Tr),{});async function Sy(){await xt.connect(),Aa=!0,Lf(xt.getHostContext()),Ye(),!qe&&!Le&&qa.checked&&!document.hidden&&(clearTimeout(Tr),Tr=window.setTimeout(()=>{Xe()},500))}Sy().catch(Lu);})();
 </script>
 </body>
 </html>

@@ -1,51 +1,100 @@
-import type {Harness,HarnessCapabilities,HarnessCandidate,HarnessEntrySource,HarnessId} from '../contracts/agents.ts'
+import type {
+  Harness,
+  HarnessCapabilities,
+  HarnessCandidate,
+  HarnessEntrySource,
+  HarnessId
+} from '../contracts/agents.ts'
 
-import type {Mode} from '../contracts/tools.ts'
-import type {ActivityEvent} from '../contracts/activity.ts'
+import type { Mode } from '../contracts/tools.ts'
+import type { ActivityEvent } from '../contracts/activity.ts'
 
-export type Catalog=Pick<Harness,'models'|'reasoning'|'cliEfforts'|'configuredModel'|'defaultReasoning'|'copilotEffortFlag'|'dshDefaultProvider'>
-export type ProbeQuery=(flags:string[],timeoutMs?:number)=>Promise<string>
-export type DiscoveryEnvironment={
-  env:NodeJS.ProcessEnv
-  platform:NodeJS.Platform
-  home:string
-  signal?:AbortSignal
-  run:(path:string,flags:string[],timeoutMs:number,signal?:AbortSignal)=>Promise<string>
+export type Catalog = Pick<
+  Harness,
+  | 'models'
+  | 'reasoning'
+  | 'cliEfforts'
+  | 'configuredModel'
+  | 'defaultReasoning'
+  | 'copilotEffortFlag'
+  | 'dshDefaultProvider'
+>
+export type ProbeQuery = (flags: string[], timeoutMs?: number) => Promise<string>
+export type DiscoveryEnvironment = {
+  env: NodeJS.ProcessEnv
+  platform: NodeJS.Platform
+  home: string
+  signal?: AbortSignal
+  run: (path: string, flags: string[], timeoutMs: number, signal?: AbortSignal) => Promise<string>
 }
-export type CandidatePath=Pick<HarnessCandidate,'path'|'source'|'sourceLabel'> & {skipVerifyReason?:string}
-export type InvocationResult={stdout:string;stderr:string;code:number|null;streamJson?:boolean}
-export type ProbeInteraction={initial:unknown;onLine:(line:string,send:(message:unknown)=>void)=>boolean;env?:NodeJS.ProcessEnv}
-export type CallProbe=(flags:string[],cwd:string,interaction:ProbeInteraction)=>Promise<void>
-export type SessionIdentity={model:string|null;effort:string|null}
-type ModelOptions=SessionIdentity
-export type CallOptions=ModelOptions & {ephemeral:boolean;appServer?:boolean;catalog?:Catalog;resumeSessionId?:string}
-export type {Mode as CallMode} from '../contracts/tools.ts'
-export type AgentCall={flags:string[];scratch?:boolean}
-export type ServerPolicy={flags:string[];fingerprint:string;verify:()=>Promise<void>}
-export type PreparedCall=AgentCall & {serverPolicy?:ServerPolicy;env?:NodeJS.ProcessEnv;sessionIdentity?:SessionIdentity;resumeFlags?:(id:string)=>string[]}
+export type CandidatePath = Pick<HarnessCandidate, 'path' | 'source' | 'sourceLabel'> & {
+  skipVerifyReason?: string
+}
+export type InvocationResult = {
+  stdout: string
+  stderr: string
+  code: number | null
+  streamJson?: boolean
+}
+export type ProbeInteraction = {
+  initial: unknown
+  onLine: (line: string, send: (message: unknown) => void) => boolean
+  env?: NodeJS.ProcessEnv
+}
+export type CallProbe = (
+  flags: string[],
+  cwd: string,
+  interaction: ProbeInteraction
+) => Promise<void>
+export type SessionIdentity = { model: string | null; effort: string | null }
+type ModelOptions = SessionIdentity
+export type CallOptions = ModelOptions & {
+  ephemeral: boolean
+  appServer?: boolean
+  catalog?: Catalog
+  resumeSessionId?: string
+}
+export type { Mode as CallMode } from '../contracts/tools.ts'
+export type AgentCall = { flags: string[]; scratch?: boolean }
+export type ServerPolicy = { flags: string[]; fingerprint: string; verify: () => Promise<void> }
+export type PreparedCall = AgentCall & {
+  serverPolicy?: ServerPolicy
+  env?: NodeJS.ProcessEnv
+  sessionIdentity?: SessionIdentity
+  resumeFlags?: (id: string) => string[]
+}
 
 export interface HarnessAdapter {
-  id:HarnessId
-  name:string
-  capabilities:HarnessCapabilities
-  discoverPaths(env:DiscoveryEnvironment):CandidatePath[]|Promise<CandidatePath[]>
-  classifyPath?(entry:CandidatePath,realPath:string,env:DiscoveryEnvironment):CandidatePath
-  parseVersion(stdout:string,source:HarnessEntrySource):string|null
-  verifyCandidate?(run:ProbeQuery,source:HarnessEntrySource):Promise<string|null|{version:string;note:string}>
-  probeCatalog(query:ProbeQuery,workspace?:string,base?:Catalog):Promise<Catalog>
-  modelArguments(model:string|null,effort:string|null,catalog?:Catalog):string[]
-  catalogForEffort?:boolean
-  buildTextCall(options:CallOptions):AgentCall
-  buildWorkspaceReadCall(options:CallOptions):AgentCall
-  buildWriteCall(options:CallOptions):AgentCall
-  preflightRead?(workspace:string,cwd:string,env?:NodeJS.ProcessEnv):void
-  prepareCallNeedsTempDir?:boolean
-  prepareCall?(options:CallOptions & {mode:Mode;workspace:string;tempDir?:string;probe?:CallProbe}):Promise<PreparedCall>
-  streamJson?:boolean
-  parseStreamLine?(line:string,stream:'stdout'|'stderr',maskText?:(text:string)=>string):Omit<ActivityEvent,'seq'|'at'>[]
-  extractSessionId?(result:InvocationResult):string|null
-  isMissingSessionError?(result:InvocationResult,resumeSessionId:string):boolean
-  resolveSessionIdentity?(options:CallOptions & {workspace:string}):Promise<SessionIdentity>
-  parseReply(result:InvocationResult,allowEmpty?:boolean):string
-  prepareEnvironment?(env:NodeJS.ProcessEnv):Promise<NodeJS.ProcessEnv>
+  id: HarnessId
+  name: string
+  capabilities: HarnessCapabilities
+  discoverPaths(env: DiscoveryEnvironment): CandidatePath[] | Promise<CandidatePath[]>
+  classifyPath?(entry: CandidatePath, realPath: string, env: DiscoveryEnvironment): CandidatePath
+  parseVersion(stdout: string, source: HarnessEntrySource): string | null
+  verifyCandidate?(
+    run: ProbeQuery,
+    source: HarnessEntrySource
+  ): Promise<string | null | { version: string; note: string }>
+  probeCatalog(query: ProbeQuery, workspace?: string, base?: Catalog): Promise<Catalog>
+  modelArguments(model: string | null, effort: string | null, catalog?: Catalog): string[]
+  catalogForEffort?: boolean
+  buildTextCall(options: CallOptions): AgentCall
+  buildWorkspaceReadCall(options: CallOptions): AgentCall
+  buildWriteCall(options: CallOptions): AgentCall
+  preflightRead?(workspace: string, cwd: string, env?: NodeJS.ProcessEnv): void
+  prepareCallNeedsTempDir?: boolean
+  prepareCall?(
+    options: CallOptions & { mode: Mode; workspace: string; tempDir?: string; probe?: CallProbe }
+  ): Promise<PreparedCall>
+  streamJson?: boolean
+  parseStreamLine?(
+    line: string,
+    stream: 'stdout' | 'stderr',
+    maskText?: (text: string) => string
+  ): Omit<ActivityEvent, 'seq' | 'at'>[]
+  extractSessionId?(result: InvocationResult): string | null
+  isMissingSessionError?(result: InvocationResult, resumeSessionId: string): boolean
+  resolveSessionIdentity?(options: CallOptions & { workspace: string }): Promise<SessionIdentity>
+  parseReply(result: InvocationResult, allowEmpty?: boolean): string
+  prepareEnvironment?(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv>
 }

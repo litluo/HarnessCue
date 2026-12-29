@@ -1,122 +1,153 @@
-import pkg from '../../package.json' with {type:'json'}
-import type {Harness,HarnessId} from './agents.ts'
-import type {ActivityEvent} from './activity.ts'
-import type {TokenUsage} from './runs.ts'
+import pkg from '../../package.json' with { type: 'json' }
+import type { Harness, HarnessId } from './agents.ts'
+import type { ActivityEvent } from './activity.ts'
+import type { TokenUsage } from './runs.ts'
 
-export const appVersion:string=pkg.version
-export const maxWaitMs=150000
-export type Mode='text'|'read'|'write'
-export type TaskState='queued'|'running'|'succeeded'|'failed'|'cancelled'|'interrupted'
+export const appVersion: string = pkg.version
+export const maxWaitMs = 150000
+export type Mode = 'text' | 'read' | 'write'
+export type TaskState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface Request {
-  harness:HarnessId
-  prompt:string
-  cwd?:string
-  model?:string
-  effort?:string
-  session_key?:string
-  ephemeral?:boolean
-  timeout_sec?:number
-  idle_timeout_sec?:number
+  harness: HarnessId
+  prompt: string
+  cwd?: string
+  model?: string
+  effort?: string
+  session_key?: string
+  ephemeral?: boolean
+  timeout_sec?: number
+  idle_timeout_sec?: number
 }
-export type Isolation='inplace'|'worktree'
+export type Isolation = 'inplace' | 'worktree'
 export interface WorktreeSummary {
-  worktree_id:string
-  repo_root:string
-  worktree_path:string
-  base_commit:string
-  status:'active'|'retained'|'removed'|'failed'
-  changed_files:string[]
-  changed_files_total:number
-  diff_stat:string
-  diff_truncated?:boolean
-  cleaned_at?:number
-  error?:string
+  worktree_id: string
+  repo_root: string
+  worktree_path: string
+  base_commit: string
+  status: 'active' | 'retained' | 'removed' | 'failed'
+  changed_files: string[]
+  changed_files_total: number
+  diff_stat: string
+  diff_truncated?: boolean
+  cleaned_at?: number
+  error?: string
 }
-export type ManagedWorktree=WorktreeSummary & {task_id:string;cleanup_incomplete?:boolean}
+export type ManagedWorktree = WorktreeSummary & { task_id: string; cleanup_incomplete?: boolean }
 export interface WorktreeResult {
-  worktrees:ManagedWorktree[]
-  dry_run?:boolean
-  would_remove?:string[]
-  would_remove_count?:number
-  skipped_dirty?:string[]
-  skipped_dirty_count?:number
-  removed?:number
-  skipped?:number
-  pending_updates?:number
-  truncated?:boolean
+  worktrees: ManagedWorktree[]
+  dry_run?: boolean
+  would_remove?: string[]
+  would_remove_count?: number
+  skipped_dirty?: string[]
+  skipped_dirty_count?: number
+  removed?: number
+  skipped?: number
+  pending_updates?: number
+  truncated?: boolean
 }
-export type Start=Request & {isolation?:Isolation} & ({mode:'write';cwd:string}|{mode?:'read'|'text'})
+export type Start = Request & { isolation?: Isolation } & (
+    | { mode: 'write'; cwd: string }
+    | { mode?: 'read' | 'text' }
+  )
 export interface Task {
-  task_id:string
-  harness:HarnessId
-  cwd:string
-  mode:Mode
-  effective_mode:Mode
-  isolation?:Isolation
-  worktree?:WorktreeSummary
-  model?:string|null
-  effort?:string|null
-  status:TaskState
-  created_at:number
-  started_at?:number
-  finished_at?:number
-  duration_ms:number
-  phase?:string
-  activity?:ActivityEvent[]
-  usage?:TokenUsage|null
-  reply?:string
-  error?:string
-  resumed?:boolean
-  warning?:string
-  cleanup_incomplete?:boolean
-  truncated?:boolean
+  task_id: string
+  harness: HarnessId
+  cwd: string
+  mode: Mode
+  effective_mode: Mode
+  isolation?: Isolation
+  worktree?: WorktreeSummary
+  model?: string | null
+  effort?: string | null
+  status: TaskState
+  created_at: number
+  started_at?: number
+  finished_at?: number
+  duration_ms: number
+  phase?: string
+  activity?: ActivityEvent[]
+  usage?: TokenUsage | null
+  reply?: string
+  error?: string
+  resumed?: boolean
+  warning?: string
+  cleanup_incomplete?: boolean
+  truncated?: boolean
 }
-export type SessionFilter={session_key?:string;harness?:HarnessId;cwd?:string}
-export type Session=Required<SessionFilter> & {
-  nativeSessionId:string
-  transport?:'app-server'
-  mode:Mode
-  model:string|null
-  effort:string|null
-  requestedModel:string|null
-  requestedEffort:string|null
-  updated_at:number
+export type SessionFilter = { session_key?: string; harness?: HarnessId; cwd?: string }
+export type Session = Required<SessionFilter> & {
+  nativeSessionId: string
+  transport?: 'app-server'
+  mode: Mode
+  model: string | null
+  effort: string | null
+  requestedModel: string | null
+  requestedEffort: string | null
+  updated_at: number
 }
-export const monitorUri='ui://harnesscue/monitor.html'
-export type MonitorTab='tasks'|'harnesses'|'sessions'
-export type MonitorHarness=Pick<Harness,'id'|'status'|'path'|'version'|'capabilities'|'models'|'reasoning'|'cliEfforts'|'configuredModel'|'defaultReasoning'> & {note?:string;truncated?:boolean}
-export type MonitorSession=Pick<Session,'harness'|'session_key'|'cwd'|'model'|'effort'|'updated_at'> & {masked?:boolean}
+export const monitorUri = 'ui://harnesscue/monitor.html'
+export type MonitorTab = 'tasks' | 'harnesses' | 'sessions'
+export type MonitorHarness = Pick<
+  Harness,
+  | 'id'
+  | 'status'
+  | 'path'
+  | 'version'
+  | 'capabilities'
+  | 'models'
+  | 'reasoning'
+  | 'cliEfforts'
+  | 'configuredModel'
+  | 'defaultReasoning'
+> & { note?: string; truncated?: boolean }
+export type MonitorSession = Pick<
+  Session,
+  'harness' | 'session_key' | 'cwd' | 'model' | 'effort' | 'updated_at'
+> & { masked?: boolean }
 export interface Snapshot {
-  readOnly?:boolean
-  tasks:Task[]
-  worktrees:ManagedWorktree[]
-  detail?:Task
-  harnesses:MonitorHarness[]
-  sessions:MonitorSession[]
-  truncated:boolean
+  readOnly?: boolean
+  tasks: Task[]
+  worktrees: ManagedWorktree[]
+  detail?: Task
+  harnesses: MonitorHarness[]
+  sessions: MonitorSession[]
+  truncated: boolean
 }
 export interface Inputs {
-  harness_open_monitor:{tab?:MonitorTab;task_id?:string}
-  harness_app_snapshot:{refresh_harnesses?:boolean;task_id?:string;limit?:number}
-  harness_list:{refresh?:boolean;harness?:HarnessId}
-  harness_ask:Request & {mode?:'text'|'read'}
-  harness_run:Request & {cwd:string;isolation?:Isolation}
-  harness_worktrees:{action:'list'|'remove'|'prune';worktree_id?:string;repo_root?:string;dry_run?:boolean;force?:boolean;all_repos?:boolean}
-  harness_start:Start
-  harness_status:{task_id?:string;task_ids?:string[];wait_ms?:number;include_activity?:boolean;limit?:number}
-  harness_cancel:{task_id:string}
-  harness_sessions:SessionFilter & {action:'list'|'reset'}
+  harness_open_monitor: { tab?: MonitorTab; task_id?: string }
+  harness_app_snapshot: { refresh_harnesses?: boolean; task_id?: string; limit?: number }
+  harness_list: { refresh?: boolean; harness?: HarnessId }
+  harness_ask: Request & { mode?: 'text' | 'read' }
+  harness_run: Request & { cwd: string; isolation?: Isolation }
+  harness_worktrees: {
+    action: 'list' | 'remove' | 'prune'
+    worktree_id?: string
+    repo_root?: string
+    dry_run?: boolean
+    force?: boolean
+    all_repos?: boolean
+  }
+  harness_start: Start
+  harness_status: {
+    task_id?: string
+    task_ids?: string[]
+    wait_ms?: number
+    include_activity?: boolean
+    limit?: number
+  }
+  harness_cancel: { task_id: string }
+  harness_sessions: SessionFilter & { action: 'list' | 'reset' }
 }
 export interface Outputs {
-  harness_open_monitor:Snapshot & {tab:MonitorTab;task_id?:string}
-  harness_app_snapshot:Snapshot
-  harness_list:{harnesses:(Harness|MonitorHarness)[];truncated?:boolean}
-  harness_ask:Task
-  harness_run:Task
-  harness_worktrees:WorktreeResult
-  harness_start:Pick<Task,'task_id'>
-  harness_status:{tasks:Task[]}
-  harness_cancel:Task
-  harness_sessions:{sessions:MonitorSession[];truncated?:boolean}|{reset:number}
+  harness_open_monitor: Snapshot & { tab: MonitorTab; task_id?: string }
+  harness_app_snapshot: Snapshot
+  harness_list: { harnesses: (Harness | MonitorHarness)[]; truncated?: boolean }
+  harness_ask: Task
+  harness_run: Task
+  harness_worktrees: WorktreeResult
+  harness_start: Pick<Task, 'task_id'>
+  harness_status: { tasks: Task[] }
+  harness_cancel: Task
+  harness_sessions: { sessions: MonitorSession[]; truncated?: boolean } | { reset: number }
 }

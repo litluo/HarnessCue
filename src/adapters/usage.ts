@@ -3,7 +3,7 @@ import type { TokenUsage } from '../contracts/runs.ts'
 import { activityObject } from './activity.ts'
 
 function fields(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 }
 
 // Counters are snapshots. Never sum streamed duplicates or derive totals from partial usage.
@@ -13,18 +13,33 @@ function counters(value: unknown): TokenUsage | null {
   function set(key: keyof TokenUsage, value: unknown) {
     if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) usage[key] = value
   }
-  set('inputTokens', u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokenCount ?? u.input)
-  set('cachedInputTokens', u.cached_input_tokens ?? u.cachedInputTokens ?? u.cache_read_input_tokens ??
-    u.cachedContentTokenCount ?? u.cacheReadTokens ?? u.cacheRead ?? u.prompt_cache_hit_tokens ??
-    fields(u.prompt_tokens_details).cached_tokens)
-  set('outputTokens', u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.candidatesTokenCount ?? u.output)
+  set(
+    'inputTokens',
+    u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokenCount ?? u.input
+  )
+  set(
+    'cachedInputTokens',
+    u.cached_input_tokens ??
+      u.cachedInputTokens ??
+      u.cache_read_input_tokens ??
+      u.cachedContentTokenCount ??
+      u.cacheReadTokens ??
+      u.cacheRead ??
+      u.prompt_cache_hit_tokens ??
+      fields(u.prompt_tokens_details).cached_tokens
+  )
+  set(
+    'outputTokens',
+    u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.candidatesTokenCount ?? u.output
+  )
   set('totalTokens', u.total_tokens ?? u.totalTokens ?? u.totalTokenCount)
   return Object.keys(usage).length ? usage : null
 }
 
 function validId(value: unknown): value is string | number {
-  return typeof value === 'string' ? value.trim().length > 0 :
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  return typeof value === 'string'
+    ? value.trim().length > 0
+    : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | null {
@@ -55,12 +70,20 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
         if (event.type === 'turn.completed') {
           final = true
           raw = event.usage ?? fields(event.token_usage).last_token_usage ?? event.token_usage
-        } else if (event.type === 'token_usage' || event.type === 'token_count' ||
-            (event.type === 'event_msg' && payload.type === 'token_count')) {
+        } else if (
+          event.type === 'token_usage' ||
+          event.type === 'token_count' ||
+          (event.type === 'event_msg' && payload.type === 'token_count')
+        ) {
           // total_token_usage spans the entire native session, including earlier calls.
           observeId = event.turn_id ?? payload.turn_id
-          raw = fields(event.info ?? payload.info).last_token_usage ?? event.last_token_usage ??
-            fields(event.token_usage).last_token_usage ?? event.usage ?? event.token_usage ?? event
+          raw =
+            fields(event.info ?? payload.info).last_token_usage ??
+            event.last_token_usage ??
+            fields(event.token_usage).last_token_usage ??
+            event.usage ??
+            event.token_usage ??
+            event
         }
         break
       }
@@ -80,9 +103,10 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
         break
       case 'dsh': {
         final = event.type === 'final'
-        stepEnd = event.type === 'step_end' || (event.type === 'status' && event.phase === 'step_end')
-        turnEnd = event.type === 'turn_end' ||
-          (event.type === 'status' && event.phase === 'turn_end')
+        stepEnd =
+          event.type === 'step_end' || (event.type === 'status' && event.phase === 'step_end')
+        turnEnd =
+          event.type === 'turn_end' || (event.type === 'status' && event.phase === 'turn_end')
         if (final || stepEnd || turnEnd || event.type === 'usage') {
           const turn = event.turn_id ?? event.turnId ?? event.turn
           if (validId(turn)) {
@@ -103,7 +127,8 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
         break
     }
     const turns = event.num_turns
-    if (final && typeof turns === 'number' && Number.isSafeInteger(turns) && turns > 1) multiple = true
+    if (final && typeof turns === 'number' && Number.isSafeInteger(turns) && turns > 1)
+      multiple = true
     const snapshot = raw && counters(raw)
     // A counterless turn closure identifies its turn, but adds no second snapshot.
     if (!final) {

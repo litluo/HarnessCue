@@ -1,70 +1,105 @@
-import type {ActivityEvent} from '../contracts/activity.ts'
-export type ActivityInput=Omit<ActivityEvent,'seq'|'at'>
-const cut=(text:string,limit:number)=>text.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'')
-export const activityRedacted='[REDACTED]'
-export const privateKeyMarker=/-----(BEGIN|END) ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----/gi
-const partialPrivateKeyMarker=/(?:-----(?:BEGIN|END) [A-Z0-9 _./-]{0,280}-{0,4}|-----(?:B(?:E(?:G(?:I(?:N)?)?)?)?|E(?:N(?:D)?)?)?|-{1,4})$/i
-const maxPrivateKeyCarry=512
+import type { ActivityEvent } from '../contracts/activity.ts'
+export type ActivityInput = Omit<ActivityEvent, 'seq' | 'at'>
+const cut = (text: string, limit: number) => text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+export const activityRedacted = '[REDACTED]'
+export const privateKeyMarker =
+  /-----(BEGIN|END) ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----/gi
+const partialPrivateKeyMarker =
+  /(?:-----(?:BEGIN|END) [A-Z0-9 _./-]{0,280}-{0,4}|-----(?:B(?:E(?:G(?:I(?:N)?)?)?)?|E(?:N(?:D)?)?)?|-{1,4})$/i
+const maxPrivateKeyCarry = 512
 
-export function createPrivateKeyMasker(){
-  let active:string|undefined,carry='',tainted=false
+export function createPrivateKeyMasker() {
+  let active: string | undefined,
+    carry = '',
+    tainted = false
   return {
-    mask(text:string){
-      if(tainted) return ''
-      const clean=(carry+text).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')
-      let out='',cursor=0
-      for(const match of clean.matchAll(privateKeyMarker)){
-        const index=match.index??0
-        const marker=match[1]!.toUpperCase(),type=match[2]!.toUpperCase()
-        if(!active){
-          out+=clean.slice(cursor,index)+activityRedacted
-          if(marker==='BEGIN') active=type
-        }else if(marker==='END' && active===type){
-          active=undefined
+    mask(text: string) {
+      if (tainted) return ''
+      const clean = (carry + text).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+      let out = '',
+        cursor = 0
+      for (const match of clean.matchAll(privateKeyMarker)) {
+        const index = match.index ?? 0
+        const marker = match[1]!.toUpperCase(),
+          type = match[2]!.toUpperCase()
+        if (!active) {
+          out += clean.slice(cursor, index) + activityRedacted
+          if (marker === 'BEGIN') active = type
+        } else if (marker === 'END' && active === type) {
+          active = undefined
         }
-        cursor=index+match[0].length
+        cursor = index + match[0].length
       }
-      const rest=clean.slice(cursor)
-      const partial=partialPrivateKeyMarker.exec(rest)
-      const held=partial?partial[0]:''
-      const settled=partial?rest.slice(0,partial.index):rest
-      if(held.length>maxPrivateKeyCarry){
-        tainted=true;carry=''
-        return active?'':out+settled+activityRedacted
+      const rest = clean.slice(cursor)
+      const partial = partialPrivateKeyMarker.exec(rest)
+      const held = partial ? partial[0] : ''
+      const settled = partial ? rest.slice(0, partial.index) : rest
+      if (held.length > maxPrivateKeyCarry) {
+        tainted = true
+        carry = ''
+        return active ? '' : out + settled + activityRedacted
       }
-      carry=held
-      if(!active) out+=settled
+      carry = held
+      if (!active) out += settled
       return out
     },
-    taint(){
-      tainted=true;carry=''
+    taint() {
+      tainted = true
+      carry = ''
     }
   }
 }
 
-export function sanitizeActivityText(text:string){
-  const redacted=activityRedacted
+export function sanitizeActivityText(text: string) {
+  const redacted = activityRedacted
   return text
-    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@:]+:[ \t]*\r?\n[ \t]*[^\s@]+/gi,'$1'+redacted)
-    .replace(/(\b(?:authorization|proxy-authorization)\s*:\s*bearer|\b(?:bearer|basic|token))[ \t]*\r?\n[ \t]*[\w+/=.-]+/gi,'$1 '+activityRedacted)
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')
-    .replace(/-----BEGIN ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----[\s\S]*?(?:-----END \1-----|$)/gi,redacted)
-    .replace(/-----END [A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?-----/gi,redacted)
-    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@]+@/gi,'$1'+redacted+'@')
-    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s\/?"'<>#@:]+:(?!\d+(?:[/?#\s]|$))[^\s/@?"'<>#]*(?=$|\s)/gi,'$1'+redacted)
-    .replace(/((?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)["']?\s*:\s*)[^\r\n]+/gi,'$1'+redacted)
-    .replace(/((?:bearer|basic|token)[ \t]+)(?!\[REDACTED\])[\w+/=.-]+/gi,'$1'+redacted)
-    .replace(/(\b[\w.-]{0,64}(?:(?:api[_-]?)?key|token|secret|password|passwd|credential)[\w.-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,'$1'+redacted)
-    .replace(/(--(?:[\w-]{1,64}-)?(?:api-?key|token|secret|password|passwd|credential)(?:=|[ \t]+))(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,'$1'+redacted)
-    .replace(/\b(?:sk-[a-z0-9_-]{3,}|gh[pousr]_[a-z0-9_]{4,}|github_pat_[a-z0-9_]{8,}|x(?:ox[baprs]|app|wfp)-[a-z0-9-]{8,}|npm_[a-z0-9]{8,}|glpat-[a-z0-9_-]{4,}|AIza[a-z0-9_-]{8,}|AKIA[a-z0-9]{8,})\b/gi,
-      match=>/^sk-(?:[A-Z]{2}|[A-Z][a-z]{3}(?:-(?:[A-Z]{2}|\d{3}))?)$/.test(match)?match:redacted)
+    .replace(
+      /((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@:]+:[ \t]*\r?\n[ \t]*[^\s@]+/gi,
+      '$1' + redacted
+    )
+    .replace(
+      /(\b(?:authorization|proxy-authorization)\s*:\s*bearer|\b(?:bearer|basic|token))[ \t]*\r?\n[ \t]*[\w+/=.-]+/gi,
+      '$1 ' + activityRedacted
+    )
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(
+      /-----BEGIN ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----[\s\S]*?(?:-----END \1-----|$)/gi,
+      redacted
+    )
+    .replace(/-----END [A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?-----/gi, redacted)
+    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@]+@/gi, '$1' + redacted + '@')
+    .replace(
+      /((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s\/?"'<>#@:]+:(?!\d+(?:[/?#\s]|$))[^\s/@?"'<>#]*(?=$|\s)/gi,
+      '$1' + redacted
+    )
+    .replace(
+      /((?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)["']?\s*:\s*)[^\r\n]+/gi,
+      '$1' + redacted
+    )
+    .replace(/((?:bearer|basic|token)[ \t]+)(?!\[REDACTED\])[\w+/=.-]+/gi, '$1' + redacted)
+    .replace(
+      /(\b[\w.-]{0,64}(?:(?:api[_-]?)?key|token|secret|password|passwd|credential)[\w.-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,
+      '$1' + redacted
+    )
+    .replace(
+      /(--(?:[\w-]{1,64}-)?(?:api-?key|token|secret|password|passwd|credential)(?:=|[ \t]+))(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,
+      '$1' + redacted
+    )
+    .replace(
+      /\b(?:sk-[a-z0-9_-]{3,}|gh[pousr]_[a-z0-9_]{4,}|github_pat_[a-z0-9_]{8,}|x(?:ox[baprs]|app|wfp)-[a-z0-9-]{8,}|npm_[a-z0-9]{8,}|glpat-[a-z0-9_-]{4,}|AIza[a-z0-9_-]{8,}|AKIA[a-z0-9]{8,})\b/gi,
+      (match) =>
+        /^sk-(?:[A-Z]{2}|[A-Z][a-z]{3}(?:-(?:[A-Z]{2}|\d{3}))?)$/.test(match) ? match : redacted
+    )
 }
 
 const thinkingLimit = 4000
 
 function normalizeThinking(value: string) {
-  return value.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '')
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '')
 }
 
 export function thinkingText(value: string) {
@@ -73,49 +108,56 @@ export function thinkingText(value: string) {
 
 // Keep the unfinished word and any credential clause until a safe boundary.
 // If an unresolved clause grows too long, fail closed for the rest of that line.
-const sensitive=/(?:(?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/|authorization|cookie|bearer|basic|token|key|secret|password|passwd|credential)/i
-const openPrefix=/(?:bearer|basic|token|[:=])\s*$/i
-export function createThinkingStream(){
-  let tail='',discard=false
-  function write(value:string){
-    const parts=normalizeThinking(value).split('\n')
-    let out=''
-    for(let i=0;i<parts.length;i++){
-      const newline=i<parts.length-1
-      if(!discard){
-        tail+=parts[i]
-        if(newline && !openPrefix.test(tail)){
-          out+=sanitizeActivityText(tail)+'\n'
-          tail=''
-        }else{
-          const marker=tail.search(sensitive)
-          const boundary=marker<0?tail.length:marker
-          const before=tail.slice(0,boundary)
+const sensitive =
+  /(?:(?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/|authorization|cookie|bearer|basic|token|key|secret|password|passwd|credential)/i
+const openPrefix = /(?:bearer|basic|token|[:=])\s*$/i
+export function createThinkingStream() {
+  let tail = '',
+    discard = false
+  function write(value: string) {
+    const parts = normalizeThinking(value).split('\n')
+    let out = ''
+    for (let i = 0; i < parts.length; i++) {
+      const newline = i < parts.length - 1
+      if (!discard) {
+        tail += parts[i]
+        if (newline && !openPrefix.test(tail)) {
+          out += sanitizeActivityText(tail) + '\n'
+          tail = ''
+        } else {
+          const marker = tail.search(sensitive)
+          const boundary = marker < 0 ? tail.length : marker
+          const before = tail.slice(0, boundary)
           // Once a non-quoted value has ended, publish it only after full redaction.
-          const ended=marker>=0 && /\s$/.test(tail) && !openPrefix.test(tail) &&
+          const ended =
+            marker >= 0 &&
+            /\s$/.test(tail) &&
+            !openPrefix.test(tail) &&
             !/authorization|cookie|["']|(?:key|password|secret|credential)\s*$/i.test(tail)
-          const cut=ended?tail.length:before.lastIndexOf(' ')+1
-          if(cut){
-            out+=sanitizeActivityText(tail.slice(0,cut))
-            tail=tail.slice(cut)
+          const cut = ended ? tail.length : before.lastIndexOf(' ') + 1
+          if (cut) {
+            out += sanitizeActivityText(tail.slice(0, cut))
+            tail = tail.slice(cut)
           }
-          if(newline) tail+='\n'
-          if(tail.length>thinkingLimit){
-            tail=''
-            discard=true
-            out+=activityRedacted
+          if (newline) tail += '\n'
+          if (tail.length > thinkingLimit) {
+            tail = ''
+            discard = true
+            out += activityRedacted
           }
         }
       }
-      if(newline) discard=false
+      if (newline) discard = false
     }
     return out
   }
-  return Object.assign(write,{flush(){
-    const result=sanitizeActivityText(tail)
-    tail=''
-    return result
-  }})
+  return Object.assign(write, {
+    flush() {
+      const result = sanitizeActivityText(tail)
+      tail = ''
+      return result
+    }
+  })
 }
 
 export function thinkingParts(value: string) {
@@ -131,27 +173,39 @@ export function thinkingParts(value: string) {
   return parts
 }
 
-export function streamMask(){
-  const keys=createPrivateKeyMasker()
-  const credentials=createThinkingStream()
-  return Object.assign((value:string)=>credentials(keys.mask(value)),{flush:credentials.flush})
+export function streamMask() {
+  const keys = createPrivateKeyMasker()
+  const credentials = createThinkingStream()
+  return Object.assign((value: string) => credentials(keys.mask(value)), {
+    flush: credentials.flush
+  })
 }
 
 // Recheck each channel as a continuous stream at the storage and response boundary.
-export function safeActivity(events:ActivityEvent[]){
-  const result=events.map(event=>({...event,...bounded(event)}))
-  for(const kind of ['thinking','text','log']){
-    const channel=events.filter(event=>event.kind===kind && event.detail)
-    const joined=channel.map(event=>event.detail).join(kind==='log'?'\n':'')
-    if(joined!==sanitizeActivityText(joined)){
-      for(const event of result) if(event.kind===kind && event.detail) event.detail=activityRedacted
+export function safeActivity(events: ActivityEvent[]) {
+  const result = events.map((event) => ({ ...event, ...bounded(event) }))
+  for (const kind of ['thinking', 'text', 'log']) {
+    const channel = events.filter((event) => event.kind === kind && event.detail)
+    const joined = channel.map((event) => event.detail).join(kind === 'log' ? '\n' : '')
+    if (joined !== sanitizeActivityText(joined)) {
+      for (const event of result)
+        if (event.kind === kind && event.detail) event.detail = activityRedacted
     }
   }
   return result
 }
 
-export function bounded({label,detail,tool,...event}:ActivityInput):ActivityInput{
-  const limit=(value:string|null,length:number)=>value===null?null:cut(sanitizeActivityText(value),length)
-  return {...event,label:cut(sanitizeActivityText(label),120),...(detail===undefined?{}:{detail:event.kind==='thinking' && detail ? thinkingText(detail) : limit(detail,400)}),
-    ...(tool===undefined?{}:{tool:limit(tool,120)})}
+export function bounded({ label, detail, tool, ...event }: ActivityInput): ActivityInput {
+  const limit = (value: string | null, length: number) =>
+    value === null ? null : cut(sanitizeActivityText(value), length)
+  return {
+    ...event,
+    label: cut(sanitizeActivityText(label), 120),
+    ...(detail === undefined
+      ? {}
+      : {
+          detail: event.kind === 'thinking' && detail ? thinkingText(detail) : limit(detail, 400)
+        }),
+    ...(tool === undefined ? {} : { tool: limit(tool, 120) })
+  }
 }
