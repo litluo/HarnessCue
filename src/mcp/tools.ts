@@ -1,5 +1,5 @@
 import {sanitizeActivityText} from '../adapters/redaction.ts'
-import {sessionList,sessionLimit} from './display.ts'
+import {sessionList,sessionLimit,displayWorktrees} from './display.ts'
 import {boundedTasks} from '../storage/tasks.ts'
 import {snapshot,harnessList} from './monitor.ts'
 import {directory,type Runner} from '../runner/index.ts'
@@ -13,6 +13,7 @@ const handlers:Handlers={
     return {tab,task_id:task_id && sanitizeActivityText(task_id),...await snapshot(r,{task_id},signal)}
   },
   harness_app_snapshot:snapshot,
+  async harness_worktrees(r,args,signal){return displayWorktrees(await r.worktrees(args,signal))},
   async harness_list(r,args,signal){return harnessList(await r.list(args,signal))},
   async harness_ask(r,args,signal){
     return r.start({...args,mode:args.mode??(args.cwd?'read':'text')},signal).done

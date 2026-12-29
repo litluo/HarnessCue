@@ -66,11 +66,12 @@ function activityLines(adapter:HarnessAdapter,stream:'stdout'|'stderr',emit:Emit
 // Only enumerated flags and validated identifiers enter argv.
 // Prompts (including arbitrary native instructions) always travel over stdin.
 export function invoke(path:string,flags:string[],input:string,cwd:string,signal:AbortSignal,env:NodeJS.ProcessEnv,
-  adapter:HarnessAdapter,onActivity:Emit,onWarning:(text:string,pid:number|undefined)=>void){
+  adapter:HarnessAdapter,onActivity:Emit,onWarning:(text:string,pid:number|undefined)=>void,onLaunch?:()=>void){
   const {command,args,script}=executableCommand(path,flags)
   return new Promise<InvocationResult>((resolve,reject)=>{
     if(signal.aborted) return reject(new DomainError('调用已取消。'))
     const child=spawn(command,args,{cwd,env,stdio:'pipe',windowsHide:true,windowsVerbatimArguments:script,detached:process.platform!=='win32'})
+    if(onLaunch) child.once('spawn',onLaunch)
     const output:Buffer[]=[],errors:Buffer[]=[]
     const limit=adapter.streamJson?8:1
     const stdout=adapter.parseStreamLine?activityLines(adapter,'stdout',onActivity):undefined

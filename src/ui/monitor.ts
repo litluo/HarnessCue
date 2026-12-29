@@ -50,6 +50,10 @@ function reset(item?:MonitorSession){
 function cancel(task_id:string){
   confirmAction('取消任务 '+task_id+'？已写入的文件将保留。',()=>void refresh('harness_cancel',{task_id}))
 }
+function removeTree(worktree_id:string){
+  confirmAction('清理 '+worktree_id+'？该 Worktree 内的修改和未跟踪文件将永久删除，请先保存需要的内容。',
+    ()=>void refresh('harness_worktrees',{action:'remove',worktree_id}))
+}
 function render(){
   for(const node of tabs) node.setAttribute('aria-pressed',String(node.dataset.tab===tab))
   if(!data) return
@@ -62,7 +66,7 @@ function render(){
     if(busy) return
     selected=id
     void refresh()
-  },cancel):tab==='harnesses'?harnesses(data,()=>void refresh('scan')):sessions(data,reset)
+  },cancel,removeTree):tab==='harnesses'?harnesses(data,()=>void refresh('scan')):sessions(data,reset)
   view.replaceChildren(next)
   for(const panel of view.querySelectorAll('details')) panel.open=expanded.has(panel.dataset.id!)
   const list=view.querySelector('.list')
@@ -92,7 +96,7 @@ async function call(name:string,args:Record<string,unknown>){
   if(block?.type!=='text') throw new Error('未收到工具响应。')
   return JSON.parse(block.text)
 }
-async function refresh(action?:'scan'|'harness_sessions'|'harness_cancel',args:Record<string,unknown>={}){
+async function refresh(action?:'scan'|'harness_sessions'|'harness_cancel'|'harness_worktrees',args:Record<string,unknown>={}){
   if(!connected || stopped || busy) return
   const current=revision
   busy=true

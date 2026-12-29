@@ -34,7 +34,30 @@ function usage(task:Task){
   return 'Token '+parts.filter(([,n])=>n!==undefined).map(([label,n])=>label+' '+n?.toLocaleString()).join(' · ')
 }
 
-export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=>void){
+function worktreePanel(task:Task,remove:(id:string)=>void){
+  const tree=task.worktree!
+  const panel=el('section','worktree')
+  const state={active:'使用中',retained:'已保留',removed:'已清理',failed:'异常'}[tree.status]
+  const title=row(el('strong','','Worktree · '+state),el('code','','基线 '+tree.base_commit.slice(0,10)))
+  panel.append(title,el('p','path',tree.worktree_path))
+  if(tree.error) panel.append(el('p','error',tree.error))
+  if(task.cleanup_incomplete) panel.append(el('p','warning','进程清理未确认，已阻止重叠写入和自动清理。'))
+  if(tree.status!=='active'){
+    panel.append(el('p','meta','变更文件 '+tree.changed_files_total+' 项'))
+    if(tree.changed_files.length){
+      const files=el('ul')
+      for(const name of tree.changed_files) files.append(el('li','path',name))
+      panel.append(files)
+    }
+    if(tree.diff_stat) panel.append(el('pre','',tree.diff_stat))
+    if(tree.diff_truncated) panel.append(el('p','meta','变更摘要可能不完整。'))
+  }
+  if(!active(task) && tree.status==='retained' && !task.cleanup_incomplete)
+    panel.append(button('清理 Worktree',()=>remove(tree.worktree_id),'danger'))
+  return panel
+}
+
+export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=>void,remove:(id:string)=>void){
   const section=el('section')
   const counts=el('div','stats')
   const running=data.tasks.filter(active).length
@@ -55,7 +78,7 @@ export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=
     item.dataset.id=id
     item.setAttribute('aria-current',String(id===current?.task_id))
     item.append(row(el('strong','',harnessNames[task.harness]),badge(task.status)),
-      el('span','sub',model(task)),el('span','meta',[id.slice(0,8),modeNames[task.effective_mode],duration(task.duration_ms)].join(' · ')),
+      el('span','sub',model(task)),el('span','meta',[id.slice(0,8),task.isolation==='worktree'?'Worktree':modeNames[task.effective_mode],duration(task.duration_ms)].join(' · ')),
       el('span','meta',usage(task)))
     list.append(item)
   }
@@ -73,6 +96,7 @@ export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=
   panel.append(title,el('p','sub',model(current)+' · '+mode),el('p','path',current.cwd),
     el('p','meta',current.task_id),el('p','meta',new Date(current.created_at).toLocaleString()+' · '+duration(current.duration_ms)),
     el('p','meta',usage(current)))
+  if(current.worktree) panel.append(worktreePanel(current,remove))
   if(current.warning) panel.append(el('p','warning',current.warning))
   if(current.error) panel.append(el('p','error',current.error))
   if(current.truncated) panel.append(el('p','warning','内容已截断，仅展示部分活动或回复。'))

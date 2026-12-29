@@ -96,7 +96,7 @@ test('queue, event wait, failure, timeout, cancellation and process-tree cleanup
         const rejected=await waiting.done
         assert.equal(rejected.status,'failed')
         assert.match(rejected.error!,new RegExp(hanging.task_id+'.*PID '+direct))
-        assert.throws(()=>r.start({harness:'claude',cwd:join(cwd,'..','workspace'),prompt:'again'}),/残余进程.*重启服务/)
+        assert.throws(()=>r.start({harness:'claude',cwd:join(cwd,'..','workspace'),prompt:'again'}),/人工核实残余进程/)
         assert.doesNotMatch(readFileSync(join(root,'invocations'),'utf8'),/same-directory/)
         assert.match(cancelled.warning!,/后代.*工作区/)
         assert.match(cancelled.error!,/未确认/)

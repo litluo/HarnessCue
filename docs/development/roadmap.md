@@ -31,7 +31,7 @@
 - 新增 `harnesscue --print-config <antigravity|codex|claude|dsh|copilot|all>` 一键配置生成与 `docs/guide/user-guide.md` 使用指南。
 - 顺手收口 Phase 1 遗留轻量 P2：不受支持的显式 `effort` 参数明确拒绝（P2-04）、区分 MCP batch 协议非法与容量超限错误码（P2-02）。
 
-### 阶段 `2B` · 可选非侵入式 Git Worktree 隔离
+### 阶段 `2B` · 可选非侵入式 Git Worktree 隔离（已完成）
 
 - `harness_run` / `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），支持 `HARNESSCUE_WORKTREE_ROOT`。
 - `worktree` 模式在外置临时目录基于当前 `HEAD` 创建 detached worktree，结束后仅回报 `worktree_path`、`changed_files`、`diff_stat` 摘要，绝不代为 `commit` / `merge` / `push`，并提供轻量清理入口及看板摘要展示。

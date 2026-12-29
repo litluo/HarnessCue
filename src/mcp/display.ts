@@ -1,7 +1,7 @@
 import type {Harness} from '../contracts/agents.ts'
-import type {Session} from '../contracts/tools.ts'
+import type {Session,WorktreeResult,ManagedWorktree} from '../contracts/tools.ts'
 import {sanitizeActivityText as redact} from '../adapters/redaction.ts'
-import {statusBudget} from '../storage/tasks.ts'
+import {statusBudget,safeWorktree,compactWorktree} from '../storage/tasks.ts'
 
 // Catalogs include model identifiers as object keys as well as values.
 function scrub(value:unknown):unknown{
@@ -38,4 +38,20 @@ export function sessionList(rows:Session[]){
     sessions.push(item)
   }
   return {sessions}
+}
+
+export function displayWorktrees(result:WorktreeResult,budget=statusBudget-1024):WorktreeResult{
+  const worktrees:ManagedWorktree[]=[]
+  let truncated=result.truncated
+  for(const row of result.worktrees){
+    let item=safeWorktree(row)
+    if(textBytes(item)+1>budget){
+      item=compactWorktree(item)
+      truncated=true
+    }
+    budget-=textBytes(item)+1
+    if(budget<0) break
+    worktrees.push(item)
+  }
+  return {...result,worktrees,truncated}
 }

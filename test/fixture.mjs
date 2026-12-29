@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {appendFileSync,writeFileSync,existsSync} from 'node:fs'
+import {appendFileSync,writeFileSync,existsSync,readFileSync,unlinkSync} from 'node:fs'
 // A watchdog is a last resort when Windows disallows taskkill on the wrapper.
 const watchParent=()=>{
   const parent=process.ppid
@@ -14,7 +14,7 @@ const watchParent=()=>{
   setTimeout(()=>process.exit(3),8000)
 }
 const args=process.argv.slice(2)
-if(args.includes('--version')) console.log(process.env.FIXTURE_COPILOT?'Copilot CLI 1.2.3':'Claude Code 1.2.3')
+if(args.includes('--version')) console.log(process.env.FIXTURE_VERSION??(process.env.FIXTURE_COPILOT?'Copilot CLI 1.2.3':'Claude Code 1.2.3'))
 else if(args.includes('--help')) console.log(process.env.FIXTURE_COPILOT || '  --effort <level>  low, medium, high')
 else {
   let prompt=''
@@ -39,7 +39,25 @@ else {
   for(const thinking of ['-----BEGIN PRIVATE KEY-----','hidden','-----END PRIVATE KEY-----','step']){
     send({type:'assistant',message:{content:[{type:'thinking',thinking}]}})
   }
-  if(prompt==='stderr-lines'){
+  if(prompt.startsWith('worktree-') && process.env.FIXTURE_WORKTREE==='yes'){
+    const original=readFileSync('tracked file.txt','utf8').trim()
+    writeFileSync('tracked file.txt',prompt+'\n')
+    writeFileSync('中文 空格 #.txt','new')
+    writeFileSync(prompt==='worktree-large'?'token=MOCKSECRET'+'x'.repeat(75)+'MOCKSECRET':'token=MOCKSECRET','safe')
+    unlinkSync('delete.txt')
+    if(prompt==='worktree-large'){
+      for(let i=0;i<230;i++) writeFileSync('new-'+i,'')
+      for(let i=0;i<350;i++) writeFileSync('z-'+i+'-a-long-file-name-to-limit-the-stat.txt','after')
+    }
+    if(prompt==='worktree-hang'){
+      writeFileSync(process.env.FIXTURE_PID,String(process.pid))
+      watchParent()
+    }else{
+      await new Promise(resolve=>setTimeout(resolve,150))
+      if(prompt==='worktree-fail') process.exit(2)
+      send({type:'result',session_id,subtype:'success',result:JSON.stringify({cwd:process.cwd(),original})})
+    }
+  }else if(prompt==='stderr-lines'){
     process.stderr.write('starting\nsk-proj-MOCKSECRET123\ncomplete \n')
     const until=Date.now()+4000
     while(!existsSync(process.env.FIXTURE_ROOT+'/ack')){

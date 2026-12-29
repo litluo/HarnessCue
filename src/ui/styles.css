@@ -58,3 +58,10 @@ dialog{color:var(--fg);width:min(360px,92%);padding:18px}dialog p{margin:10px 0 
 dialog::backdrop{background:#10182866}
 @media(max-width:630px){body{padding:10px}.split{grid-template-columns:minmax(0,1fr);gap:0}.list{max-height:220px}.stat{padding:7px}.stat strong{font-size:18px}nav{gap:10px}}
 @media(max-width:340px){nav{font-size:12px;gap:6px}.stats{grid-template-columns:repeat(2,1fr)}}
+
+.worktree{background:var(--panel);padding:10px 12px;border:1px solid var(--divider);border-radius:8px;margin:12px 0}
+.worktree code{color:var(--sub);font-size:11px}
+.worktree ul{max-height:170px;overflow:auto;padding-left:18px;margin:5px 0}
+.worktree li{margin:2px 0;white-space:pre-wrap}
+.worktree pre{background:var(--bg);max-height:190px}
+.worktree button{margin-top:8px}

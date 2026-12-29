@@ -45,8 +45,21 @@ const harness=choice(...Object.keys(harnessNames)),cwd=string(4096),session_key=
 const base={harness,prompt:string(1048576),cwd,session_key,ephemeral:boolean,timeout_sec:integer(0,2147483),
   model:string(256,'^[a-zA-Z0-9][a-zA-Z0-9_.:@/+\\[\\]-]{0,255}$'),effort:string(24,'^[a-z][a-z0-9_-]{0,23}$')}
 const read={...base,mode:choice('read','text')}
-const start=object({...base,mode:choice('write','read','text')},'harness','prompt')
-start.anyOf=[object(start.properties!,'cwd'),object(read,'mode')]
+const write={...base,isolation:choice('inplace','worktree')}
+const managed=object({action:choice('list','remove','prune'),worktree_id:string(),repo_root:cwd},'action')
+managed.anyOf=[object({action:choice('list','prune'),repo_root:cwd},'action'),
+  object({...managed.properties,action:choice('remove')},'action','worktree_id')]
+function writeSchema(asyncTask:boolean){
+  const mode:Record<string,Schema>=asyncTask?{mode:choice('write')}:{}
+  const {session_key:_,...isolated}=base
+  const schema=object({...write,...(asyncTask?{mode:choice('write','read','text')}:{})},'harness','prompt')
+  schema.anyOf=[
+    object({...base,...mode,isolation:choice('inplace')},'cwd'),
+    object({...isolated,...mode,isolation:choice('worktree')},'cwd','isolation')
+  ]
+  if(asyncTask) schema.anyOf.push(object({...read,isolation:choice('inplace')},'mode'))
+  return schema
+}
 function tool(name:keyof Inputs,description:string,inputSchema:Schema,readOnlyHint=false,openWorldHint=false){
   return {name,description,inputSchema,annotations:{readOnlyHint,destructiveHint:!readOnlyHint,
     idempotentHint:name==='harness_list'||name==='harness_status'||name==='harness_cancel',openWorldHint}}
@@ -61,8 +74,9 @@ export const tools=[
     _meta:{ui:{visibility:['app']}}},
   tool('harness_list','探测本机入口、模型、思考强度与隔离能力。',object({refresh:boolean,harness}),true),
   tool('harness_ask','同步只读问答。有 cwd 默认 read，否则 text。不支持目录只读时降级为 text。',object(read,'harness','prompt'),true,true),
-  tool('harness_run','在指定目录同步执行写入任务，仅限 supportsWrite 为真的入口。',object(base,'harness','prompt','cwd'),false,true),
-  tool('harness_start','异步委派并返回 task_id。默认 write，写入必须传 cwd。',start,false,true),
+  tool('harness_worktrees','列出托管工作树，按 ID 移除或批量清理已结束的工作树。清理会永久丢弃未保存的变更。',managed),
+  tool('harness_run','同步写入。默认 inplace，可选 worktree 基于 HEAD 隔离，不支持 session_key。',writeSchema(false),false,true),
+  tool('harness_start','异步委派并返回 task_id。默认 write，写入必须传 cwd。worktree 仅限写入且不支持 session_key。',writeSchema(true),false,true),
   tool('harness_status','查询任务。wait_ms 等待任意指定任务完成，最多 30 秒。响应限制 512 KiB，截断时返回 truncated。',object({
     task_id,task_ids:{type:'array',items:task_id,minItems:1,maxItems:100},wait_ms:integer(0,30000),
     include_activity:boolean,limit:integer(1,100)}),true),

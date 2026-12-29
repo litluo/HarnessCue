@@ -1,3 +1,5 @@
+import {join} from 'node:path'
+import {GitStopped} from './worktree-git.ts'
 import {randomUUID} from 'node:crypto'
 import {realpathSync,statSync} from 'node:fs'
 import {EventEmitter} from 'node:events'
@@ -8,9 +10,11 @@ import {bounded,sanitizeActivityText} from '../adapters/redaction.ts'
 import {harnessInventory} from '../harnesses/index.ts'
 import {isEffortId,isModelId} from '../harnesses/models.ts'
 import type {HarnessId} from '../contracts/agents.ts'
-import type {Task,Start,Inputs,SessionFilter} from '../contracts/tools.ts'
+import type {Task,Start,Inputs,SessionFilter,WorktreeResult} from '../contracts/tools.ts'
 import {Storage} from '../storage/index.ts'
 import {concurrency,delegation,queuedLimit,queuedPromptBytes} from './environment.ts'
+import {createWorktree,executionDirectory,finishWorktree,planWorktree,removeWorktree,type WorktreePlan} from './worktree.ts'
+import {managed,type TreeRecord} from '../storage/worktrees.ts'
 import {execute,type Turn} from './execute.ts'
 
 type Job={
@@ -18,6 +22,7 @@ type Job={
   input:Start
   controller:AbortController
   lock?:string
+  plan?:WorktreePlan
   timer?:NodeJS.Timeout
   cause?:'cancelled'|'interrupted'|'timeout'
   done:Promise<Task>
@@ -44,6 +49,7 @@ export class Runner {
   private locks=new Set<string>()
   private blockedWrites=new Map<string,string>()
   private running=0
+  private managing=new Set<Promise<WorktreeResult>>()
 
   constructor(db=new Storage()){
     this.db=db
@@ -54,13 +60,14 @@ export class Runner {
     const scans=harness?[this.scans.get(harness)!]:[...this.scans.values()]
     return (await Promise.all(scans.map(scan=>scan(refresh,signal)))).flat()
   }
-  private writeBlockReason(cwd:string){
+  private writeBlockReason(cwd:string,taskId?:string){
     for(const [blocked,reason] of this.blockedWrites){
       if(containsPath(blocked,cwd) || containsPath(cwd,blocked)) return reason
     }
+    return this.db.worktrees.writeBlockReason(cwd,taskId)
   }
-  private checkWrite(cwd:string){
-    const reason=this.writeBlockReason(cwd)
+  private checkWrite(cwd:string,taskId?:string){
+    const reason=this.writeBlockReason(cwd,taskId)
     if(reason) throw new DomainError(reason)
   }
   start(input:Start,signal?:AbortSignal){
@@ -71,7 +78,11 @@ export class Runner {
     if(!input.prompt.trim() || (model!==undefined && !isModelId(model)) || (effort!==undefined && !isEffortId(effort)))
       throw new DomainError('无效的 prompt、model 或 effort。')
     const cwd=directory(input.cwd??(mode==='write'?'':process.cwd()))
-    if(mode==='write') this.checkWrite(cwd)
+    if(input.isolation!==undefined && !['worktree','inplace'].includes(input.isolation)) throw new DomainError('无效的 isolation。')
+    const isolated=input.isolation==='worktree'
+    if(isolated && mode!=='write') throw new DomainError('isolation: worktree 仅支持 write 模式。')
+    if(isolated && session_key!==undefined) throw new DomainError('worktree 隔离不支持 session_key。')
+    if(mode==='write' && !isolated) this.checkWrite(cwd)
     const capabilities=harnessAdapter(harness).capabilities
     if(effort && !capabilities.supportsEffort) throw new DomainError(harness+' 当前入口不支持显式 effort。')
     if(mode==='write' && !capabilities.supportsWrite) throw new DomainError(capabilities.sessionNote)
@@ -88,13 +99,15 @@ export class Runner {
       if(this.jobs.size+this.unsaved.size>=this.max+this.maxQueued)
         throw new DomainError('待补写任务过多，请检查 SQLite。')
     }
-    const task:Task={task_id:randomUUID(),status:'queued',created_at:Date.now(),duration_ms:0,
+    const plan=isolated?planWorktree(cwd):undefined
+    if(plan) this.checkWrite(plan.summary.worktree_path)
+    const task:Task={isolation:input.isolation,task_id:randomUUID(),status:'queued',created_at:Date.now(),duration_ms:0,
       harness,mode,cwd,model,effort,effective_mode:mode==='read' && !capabilities.supportsWorkspaceRead?'text':mode,activity:[]}
-    this.db.save(task)
+    this.db.save(task,plan?join(plan.summary.worktree_path,plan.subpath):undefined)
     const controller=new AbortController()
     let finish!:Job['finish']
     const done=new Promise<Task>(resolve=>{finish=resolve})
-    const job={task,input:{...input},lock,controller,done,finish}
+    const job={task,input:{...input},lock,controller,done,finish,plan}
     this.jobs.set(task.task_id,job)
     const abort=()=>this.stop(job,this.shutdownSignal.aborted?'interrupted':'cancelled')
     signal?.addEventListener('abort',abort,{once:true})
@@ -107,7 +120,7 @@ export class Runner {
     for(const job of this.jobs.values()){
       if(this.running>=this.max) break
       if(job.task.status!=='queued' || (job.lock && this.locks.has(job.lock))) continue
-      const blocked=job.task.mode==='write' && this.writeBlockReason(job.task.cwd)
+      const blocked=job.task.mode==='write' && this.writeBlockReason(job.plan?.summary.worktree_path??job.task.cwd)
       if(blocked){
         job.task.status='failed'
         job.task.error=blocked
@@ -124,21 +137,41 @@ export class Runner {
     task.status='running'
     task.started_at=Date.now()
     let seq=0
+    const writeRoot=job.plan?.summary.worktree_path??task.cwd
+    let tree:TreeRecord|undefined
     const turn:Turn={
       // A concurrent cancellation can finish during asynchronous preflight.
-      beforeWrite:()=>this.checkWrite(task.cwd),
-      blockWrite:pid=>this.blockedWrites.set(task.cwd,
-        '任务 '+task.task_id+'（PID '+pid+'）未确认进程树清理完成。已阻止此目录写入，请检查残余进程后重启服务。')
+      beforeWrite:()=>{
+        this.checkWrite(writeRoot,task.task_id)
+        if(tree && job.plan){
+          executionDirectory(tree,job.plan)
+          this.db.worktrees.update(tree,tree.summary)
+        }
+        else if(directory(task.cwd)!==task.cwd) throw new DomainError('写入目录在排队期间发生变化，已拒绝调用。')
+      },
+      blockWrite:pid=>{
+        this.blockedWrites.set(writeRoot,'任务 '+task.task_id+'（PID '+pid+'）未确认进程树清理完成。已阻止此目录写入，请人工核实残余进程。')
+        try{this.db.markWriteRisk(task.task_id)}catch{console.error('写入风险将在终态提交时重试。',task.task_id)}
+      }
     }
     if(input.timeout_sec) job.timer=setTimeout(()=>this.stop(job,'timeout'),input.timeout_sec*1000)
     try{
+      if(job.plan){
+        this.db.worktrees.register(task.task_id,job.plan.summary)
+        tree=this.db.worktrees.get(job.plan.summary.worktree_id)!
+        task.worktree=tree.summary
+      }
       this.db.save(task)
+      if(job.plan && tree){
+        turn.workspace=await createWorktree(this.db.worktrees,tree,job.plan,controller.signal)
+        controller.signal.throwIfAborted()
+      }
       if(job.lock) turn.lease=this.db.acquire({harness:task.harness,cwd:task.cwd,session_key:input.session_key!})
       if(task.effective_mode==='read') harnessAdapter(task.harness).preflightRead?.(task.cwd,task.cwd)
       const scan=this.scans.get(task.harness)!
       const [entry]=await scan(false,controller.signal)
       controller.signal.throwIfAborted()
-      const [catalog]=task.effective_mode==='text'?[entry]:await scan.workspace([entry],task.cwd,controller.signal)
+      const [catalog]=task.effective_mode==='text'?[entry]:await scan.workspace([entry],turn.workspace??task.cwd,controller.signal)
       await execute(task,input,catalog,turn,controller.signal,event=>{
         const events=task.activity!
         const summary=bounded(event)
@@ -149,11 +182,29 @@ export class Runner {
       controller.signal.throwIfAborted()
       task.status='succeeded'
     }catch(error){
+      if(error instanceof GitStopped && error.incomplete){
+        task.cleanup_incomplete=true
+        task.warning=error.message
+      }
       task.status=job.cause==='cancelled'||job.cause==='interrupted'?job.cause:'failed'
       task.error=job.cause==='timeout'?'任务超时，已请求终止。':job.cause?
         (task.cleanup_incomplete?'已请求停止，未确认进程树清理完成。':'任务已停止。'):
         error instanceof DomainError?sanitizeActivityText(error.message):'执行失败，请检查本地环境与入口。'
     }finally{
+      if(job.plan && tree){
+        const terminal=task.status
+        task.status='running'
+        // An already cancelled model still needs bounded read-only accounting.
+        // A new cancellation during finalization must stop the Git child.
+        const signal=controller.signal.aborted?undefined:controller.signal
+        await finishWorktree(this.db.worktrees,tree,job.plan,task,Boolean(turn.launched),signal)
+        task.status=job.cause==='timeout'?'failed':job.cause??terminal
+        if(job.cause && !task.error) task.error=job.cause==='timeout'?'任务超时。':'任务已停止。'
+        if(task.cleanup_incomplete && !this.blockedWrites.has(writeRoot)){
+          this.blockedWrites.set(writeRoot,'工作树进程清理未确认，请人工核实残余进程。')
+          try{this.db.markWriteRisk(task.task_id)}catch{console.error('工作树风险将在终态提交时重试。',task.task_id)}
+        }
+      }
       clearTimeout(job.timer)
       this.db.flushLeases()
       if(turn.lease && !this.db.finishLease(turn.lease,turn.next)){
@@ -172,7 +223,8 @@ export class Runner {
       this.retryTimer=undefined
       this.flushTasks()
       this.db.flushLeases()
-      const pending=this.unsaved.size>0 || this.db.hasPendingReleases
+      this.db.worktrees.flushRemovals()
+      const pending=this.unsaved.size>0 || this.db.hasPendingReleases || this.db.worktrees.hasPendingRemovals
       this.backoff=pending?Math.min(5000,this.backoff*2):100
       if(pending) this.scheduleFlush()
     },this.backoff).unref()
@@ -215,6 +267,48 @@ export class Runner {
       this.complete(job)
     }
     return job.done
+  }
+  worktrees(args:Inputs['harness_worktrees'],signal=this.shutdownSignal){
+    this.shutdownSignal.throwIfAborted()
+    const pending=this.manage(args,AbortSignal.any([signal,this.shutdownSignal]))
+    this.managing.add(pending)
+    const done=()=>this.managing.delete(pending)
+    void pending.then(done,done)
+    return pending
+  }
+  private async manage({action,repo_root,worktree_id}:Inputs['harness_worktrees'],signal:AbortSignal):Promise<WorktreeResult>{
+    signal.throwIfAborted()
+    const repo=repo_root===undefined?undefined:directory(repo_root)
+    const store=this.db.worktrees
+    const blocked=(path:string)=>this.writeBlockReason(path)
+    if(action==='remove'){
+      const row=worktree_id && store.get(worktree_id)
+      if(!row || (repo && row.summary.repo_root!==repo)) throw new DomainError('找不到对应的托管工作树。')
+      const existed=row.state!=='removed'
+      const saved=await removeWorktree(store,row,blocked,signal)
+      if(!saved) this.scheduleFlush()
+      return {worktrees:[managed(row)],removed:existed?1:0,pending_updates:saved?undefined:1}
+    }
+    if(action==='list'){
+      const rows=store.list(repo,101)
+      return {worktrees:rows.slice(0,100).map(managed),truncated:rows.length>100}
+    }
+    if(action!=='prune' || worktree_id!==undefined) throw new DomainError('无效的工作树清理参数。')
+    let removed=0,skipped=0,pending=0
+    for(const batch of store.batches(repo)) for(const row of batch){
+      signal.throwIfAborted()
+      if(row.busy || row.unsafe || row.summary.status==='active' || blocked(row.summary.worktree_path)){skipped++;continue}
+      try{
+        // Once claimed, complete this item even if the caller cancels the batch.
+        if(!await removeWorktree(store,row,blocked,this.shutdownSignal)){
+          pending++
+          this.scheduleFlush()
+        }
+        removed++
+      }catch{skipped++}
+    }
+    signal.throwIfAborted()
+    return {worktrees:[],removed,skipped,pending_updates:pending||undefined}
   }
   resetSessions(filter:SessionFilter){return this.db.reset(filter)}
   async cancel(id:string){
@@ -268,9 +362,12 @@ export class Runner {
     this.shutdown.abort()
     clearTimeout(this.retryTimer)
     await Promise.all([...this.jobs.values()].map(job=>this.stop(job,'interrupted')))
+    await Promise.allSettled(this.managing)
     await Promise.all([...this.scans.values()].map(scan=>scan.drain()))
     for(let i=0;i<3 && this.unsaved.size;i++) this.flushTasks()
     if(this.unsaved.size) console.error('关闭时仍有未落盘的终态任务',this.unsaved.size)
+    for(let i=0;i<3 && this.db.worktrees.hasPendingRemovals;i++) this.db.worktrees.flushRemovals()
+    if(this.db.worktrees.hasPendingRemovals) console.error('关闭时仍有已删除工作树的登记未落盘。')
     this.db.close()
   }
 }

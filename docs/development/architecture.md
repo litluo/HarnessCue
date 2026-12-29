@@ -6,7 +6,7 @@
 > 创建：2026-12-29
 > 更新：2026-12-29
 > 关联：[产品概览与边界](../requirements/overview.md)、[演进定位与后续规划](roadmap.md)
-> 工作状态：已审阅
+> 工作状态：待审阅
 
 本页描述 HarnessCue 的预期技术栈、模块划分与关键设计约束。
 
@@ -14,7 +14,7 @@
 
 - **运行时**：Node.js `>= 24.22.1`，直接运行 TypeScript（零打包构建启动）并使用内置 `node:sqlite` 与 `node:test`。
 - **外部依赖**：尽量保持极简，仅保留解析各 Harness 本机配置文件所需的轻量依赖（如 `smol-toml` 与 `yaml`），MCP 协议层保持零外部框架依赖。
-- **传输协议**：MVP 优先提供标准 `stdio` 传输（兼容 MCP `2025-03-26` 与 `2024-11-05`，支持 `notifications/cancelled` 请求取消），由宿主客户端直接拉起并管理生命周期；后续按需扩展 Streamable HTTP 或 MCP Apps 视图。
+- **传输协议**：使用标准 `stdio` 传输（兼容 MCP `2025-03-26` 与 `2024-11-05`，支持 `notifications/cancelled` 请求取消），由宿主客户端直接拉起并管理生命周期。支持 MCP Apps 的宿主可加载内嵌看板。
 
 ## 规划源码布局
 
@@ -30,8 +30,9 @@ src/
 │   └── usage.ts            # 各家 Token 用量归一化提取
 ├── harnesses/              # 本机入口探测（PATH / Desktop 内置 / Appx）、模型与思考强度缓存
 ├── runner/                 # 子进程调度、并发任务池、进程树终止、递归深度熔断、可选临时 Worktree
-├── storage/                # 极简 SQLite 存储（仅 tasks 与 sessions 两张表）
-└── mcp/                    # JSON-RPC 协议分发、JSON Schema 参数校验与 7 个工具处理器
+├── storage/                # SQLite 存储（tasks、sessions、worktrees）
+├── ui/                     # MCP Apps 内嵌看板与打包产物
+└── mcp/                    # JSON-RPC、参数校验、9 个模型工具与 1 个 App 私有工具
 test/                       # 单元测试与统一 Adapter 契约测试集（Conformance Harness）
 ```
 
@@ -53,5 +54,12 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 
 ### 4. 可选非侵入式 Worktree
 
-- 默认直接在调用方传入的 `cwd` 执行，零 Git 介入。
-- 当调用方显式请求 `isolation: "worktree"` 时，在主仓外置临时目录创建 detached worktree 供子代理修改；任务结束后汇总 `git status --short` 与 `git diff --stat` 及工作树路径返回，**不执行 `git commit`、`git merge` 或 `git push`**。
+默认 `inplace` 路径不调用 Git。仅 `harness_run` 和写模式的 `harness_start` 可以指定 `isolation: "worktree"`，且不能传 `session_key`。
+
+1. **入队前**由 `runner/worktree.ts` 解析调用目录、仓库根和当前 `HEAD`，保存子路径和不可变基线。外置根默认是系统临时目录下的 `harnesscue-worktrees`，可用 `HARNESSCUE_WORKTREE_ROOT` 指定。拒绝文件系统根、与仓库双向包含的目录及链接重定向。
+2. **取得并发槽位后**先向 SQLite 的 `worktrees` 登记任务、实例、目录和基线，再通过 `git worktree add --detach` 创建独立检出。目录不包含主仓未提交的变化。目录探测、适配器预检和模型执行使用映射后的子路径。排队取消不创建目录，模型进程未启动的准备失败会尝试回收。
+3. **任务结束时**在独立检出内读取 `git status --porcelain=v1 -z` 和 `git diff --numstat -z HEAD`，对完整路径脱敏后再格式化并裁剪统计。任务和工作树终态在同一短事务提交，共用失败重试和退避补写。Git 进程采用非交互环境，禁用可选锁和仓库钩子。默认使用内存管道。Windows 拒绝建立管道时，仅允许在已核实位于仓库外的私有目录中重定向输出。异步命令支持取消、超时和整树终止。
+4. **跨宿主互斥**使用 `tasks.effective_cwd` 登记实际写入目录。写入准入与清理占位各自使用 `BEGIN IMMEDIATE`，检查目录双向包含后再写入。清理期间持有 `removing` 登记，不跨 Git 命令持有数据库事务。整树退出未确认时，持久化风险会阻断所有共享宿主的重叠写入及清理。
+5. **管理与恢复**通过 `harness_worktrees` 执行 `list`、`remove`、`prune`。逐条核对外置根、原目录身份、Git 工作树列表、锁和管理目录反向指针，只移除指定登记。批量操作按游标分批并在每次占位前检查请求取消。失效宿主遗留的非终态工作树保留已有摘要，标记为需人工核实，不自动删除。详见[使用指南](../guide/user-guide.md)。
+
+管理器只负责独立检出、状态读取和显式清理。**不执行 `git commit`、`git merge`、`git rebase` 或 `git push`，不切换主仓分支，不写主仓索引和工作区文件。** Git 的工作树登记元数据由 Git 自身维护。独立检出共享 Git 对象库和引用，不提供操作系统级安全边界。

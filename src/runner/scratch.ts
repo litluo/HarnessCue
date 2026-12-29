@@ -33,9 +33,11 @@ async function isolate(dir:string,owner:string){
   return isolated
 }
 
-export async function scratch(workspace:string,key?:string,ops={writeFile,rm}){
+export async function scratch(workspace:string|readonly string[],key?:string,ops={writeFile,rm}){
   const root=await realpath(tmpdir())
-  if(containsPath(workspace,root)) throw new DomainError('临时目录位于工作区内，无法隔离调用。')
+  const protectedRoots=typeof workspace==='string'?[workspace]:workspace
+  if(protectedRoots.some(path=>containsPath(path,root)))
+    throw new DomainError('临时目录位于主仓或工作区内，无法隔离调用。')
   const dir=key?join(root,'harnesscue-'+createHash('sha256').update(key).digest('hex')):
     await mkdtemp(join(root,'harnesscue-'))
   const owner=randomUUID()

@@ -1,8 +1,16 @@
-import type {Task} from '../contracts/tools.ts'
+import type {Task,WorktreeSummary} from '../contracts/tools.ts'
 import {safeActivity,sanitizeActivityText} from '../adapters/redaction.ts'
 
+export function safeWorktree<T extends WorktreeSummary>(tree:T):T{
+  return {...tree,error:tree.error && sanitizeActivityText(tree.error),repo_root:sanitizeActivityText(tree.repo_root),worktree_path:sanitizeActivityText(tree.worktree_path),
+    changed_files:tree.changed_files.map(sanitizeActivityText),diff_stat:sanitizeActivityText(tree.diff_stat)}
+}
+export function compactWorktree<T extends WorktreeSummary>(tree:T):T{
+  return {...tree,changed_files:[],diff_stat:'',diff_truncated:Boolean(tree.diff_truncated||tree.changed_files.length||tree.diff_stat)}
+}
+
 export function safeTask(task:Task):Task{
-  return {...task,model:task.model && sanitizeActivityText(task.model),effort:task.effort && sanitizeActivityText(task.effort),
+  return {...task,worktree:task.worktree && safeWorktree(task.worktree),model:task.model && sanitizeActivityText(task.model),effort:task.effort && sanitizeActivityText(task.effort),
     reply:task.reply && sanitizeActivityText(task.reply),error:task.error && sanitizeActivityText(task.error),
     phase:task.phase && sanitizeActivityText(task.phase),warning:task.warning && sanitizeActivityText(task.warning),
     activity:task.activity && safeActivity(task.activity)}
@@ -34,7 +42,9 @@ export function boundedTasks(rows:Iterable<Task>,count:number){
         if(task.reply) task.reply=Buffer.from(task.reply.slice(0,Math.floor(budget/12))).toString()
         task.error=task.error?.slice(0,256)
       }
+      if(size(task)>budget && task.worktree) task.worktree=compactWorktree(task.worktree)
       if(size(task)>budget) task={...task,cwd:'',reply:undefined,phase:undefined,error:undefined,warning:undefined}
+      if(size(task)>budget) delete task.worktree
     }
     remaining-=size(task)
     result.push(task)

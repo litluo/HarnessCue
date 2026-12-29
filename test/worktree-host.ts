@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import {runInNewContext} from 'node:vm'
+import {createProtocol} from '../src/mcp/protocol.ts'
+import type {Runner} from '../src/runner/index.ts'
+
+// Exercise the built SDK and click handlers through a parent-window transport.
+export async function monitorCleanup(runner:Runner,task_id:string,id:string){
+  const rpc=createProtocol(runner)
+  let requestId=0
+  async function request(method:string,params:unknown){
+    const reply=await rpc({jsonrpc:'2.0',id:++requestId,method,params}) as {result:unknown}
+    assert.ok(reply.result)
+    return reply.result
+  }
+  await request('initialize',{protocolVersion:'2025-03-26',clientInfo:{name:'test',version:'1'},
+    capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}})
+  await rpc({jsonrpc:'2.0',method:'notifications/initialized'})
+  const initial=await request('tools/call',{name:'harness_open_monitor',arguments:{task_id}})
+  assert.doesNotMatch(JSON.stringify(initial),/MOCKSECRET/)
+  const elements:Record<string,Element>={}
+  class Element{
+    children:Element[]=[]
+    style={setProperty(){}}
+    classList={add(){}}
+    dataset:Record<string,string>={}
+    textContent=''
+    open=false
+    onclick=()=>{}
+    onclose=()=>{}
+    setAttribute(){}
+    getBoundingClientRect(){return {height:600}}
+    append(...nodes:Element[]){this.children.push(...nodes)}
+    get childElementCount(){return this.children.length}
+    replaceChildren(...nodes:Element[]){this.children=nodes}
+    showModal(){this.open=true}
+    close(){this.open=false;this.onclose()}
+    querySelector(key:string){return elements[key]??=new Element()}
+    querySelectorAll(){return []}
+    createElement(){return new Element()}
+    addEventListener(){}
+    get text():string{return [this.textContent,...this.children.map(c=>c.text)].join(' ')}
+    find(text:string):Element|undefined{return this.textContent===text?this:this.children.map(c=>c.find(text)).find(Boolean)}
+  }
+  const document=Object.assign(new Element(),{documentElement:new Element(),body:new Element()})
+  type Message={method:string;id:number;params:{protocolVersion:string;name:string;arguments:Record<string,string>}}
+  let receive!:(event:unknown)=>void
+  const calls:string[]=[]
+  const send=(message:object)=>receive({source:parent,data:{jsonrpc:'2.0',...message}})
+  const parent={postMessage(msg:Message){
+    if(msg.method==='ui/initialize') setImmediate(()=>send({id:msg.id,result:{
+      protocolVersion:msg.params.protocolVersion,hostInfo:{name:'test',version:'1'},hostCapabilities:{serverTools:{}},hostContext:{theme:'dark'}}}))
+    if(msg.method==='ui/notifications/initialized') setImmediate(()=>send({method:'ui/notifications/tool-result',params:initial}))
+    if(msg.method==='tools/call'){
+      calls.push(msg.params.name)
+      if(msg.params.name==='harness_worktrees'){
+        assert.equal(msg.params.arguments.action,'remove')
+        assert.equal(msg.params.arguments.worktree_id,id)
+      }
+      void request('tools/call',msg.params).then(result=>send({id:msg.id,result}))
+    }
+  }}
+  const window={parent,addEventListener(type:string,fn:typeof receive){if(type==='message') receive=fn},
+    removeEventListener(){},setTimeout,innerWidth:750}
+  const html=readFileSync('src/ui/monitor.generated.html','utf8')
+  runInNewContext(html.split('<script>')[1].split('</script>')[0],{
+    window,document,navigator:{},location:{},crypto,HTMLElement:Element,EventTarget,Event,AbortSignal,AbortController,
+    TextEncoder,TextDecoder,URL,URLSearchParams,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,
+    structuredClone,fetch,Headers,Response,Request,performance,console:{...console,debug(){}},
+    ResizeObserver:class{observe(){}},requestAnimationFrame:setImmediate
+  })
+  const wait=async(label:string)=>{
+    const until=Date.now()+5000
+    while(!elements.main.text.includes(label) && Date.now()<until) await delay(15)
+    assert.ok(elements.main.text.includes(label),elements['#notice'].textContent)
+  }
+  await wait('清理 Worktree')
+  assert.ok(elements.main.text.includes('tracked file.txt'))
+  assert.doesNotMatch(elements.main.text,/MOCKSECRET/)
+  elements.main.find('清理 Worktree')!.onclick()
+  assert.ok(elements.dialog.open)
+  assert.deepEqual(calls,[])
+  elements['#proceed'].onclick()
+  await wait('已清理')
+  assert.equal(elements.main.find('清理 Worktree'),undefined)
+  assert.deepEqual(calls,['harness_worktrees','harness_app_snapshot'])
+}

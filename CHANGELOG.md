@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- 完成 Phase 2B（可选非侵入式 Git Worktree 隔离）：
+  - `harness_run` 与 `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），在外置临时根目录（支持 `HARNESSCUE_WORKTREE_ROOT`）基于当前 `HEAD` 创建 detached worktree，支持子目录映射、并行隔离且绝不代为执行 `commit` / `merge` / `rebase` / `push` 或修改主仓分支与索引。
+  - 新增 `harness_worktrees` 工具（`list` / `remove` / `prune`），配合 SQLite `worktrees` 表（兼容旧库无损升级）实现跨宿主写入与清理双向互斥、持久化风险保护、精确目标清理（不触碰仓库级未托管工作树）、取消信号传播、终态原子事务及后台补写；使用 `git diff --numstat -z` 先脱敏完整路径再格式化裁剪差异摘要。
+  - 看板详情同步展示 Worktree 路径、基线提交、变更文件与差异统计并提供二次确认清理按钮；自动化测试扩充至 108 项。
 - 完成 Phase 2A（内置实时状态看板、一键接入配置与轻量收口）：
   - 扩展 MCP 协议层支持 SEP-1865 能力协商、`resources/list` 与 `resources/read`，提供单文件自包含 HTML 监控看板 `ui://harnesscue/monitor.html`（支持 Antigravity `aux_pane` / `global` 入口、亮/暗宿主主题跟随、任务监控/模型目录/会话管理三视图，无独立 Web 端口）。
   - 新增模型入口工具 `harness_open_monitor` 与仅对支持 MCP Apps 宿主可见的私有快照工具 `harness_app_snapshot`；统一对外展示脱敏与响应字节预算，原有 7 个工具保持纯文本兼容响应。

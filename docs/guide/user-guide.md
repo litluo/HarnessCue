@@ -49,16 +49,52 @@ node src/cli.ts --print-config all
 | --- | --- |
 | `harness_list` | 用 `{}` 获取五家入口，或传入 `harness` 和 `refresh: true` 强制重扫指定入口。 |
 | `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。缺少只读能力时降级为隔离纯文本，检查 `effective_mode`。 |
-| `harness_run` | 在指定 `cwd` 同步执行写任务。直接操作工作目录，不代为管理 Git 分支、提交或推送。 |
+| `harness_run` | 同步执行写任务。默认在指定 `cwd` 操作，可传 `isolation: "worktree"` 在独立目录中执行。 |
 | `harness_start` | 异步返回 `task_id`。默认 `write`，必须指定有效目录。审阅任务应显式传 `mode: "read"`。 |
 | `harness_status` | 传 `task_id` 或 `task_ids` 查询状态。可设 `include_activity: true` 查看近期活动，`wait_ms` 最多 30000。 |
 | `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
 | `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
+| `harness_worktrees` | 用 `list` 查看托管工作树，`remove` 按 ID 删除一棵，`prune` 批量清理已结束且可安全删除的工作树。 |
 | `harness_open_monitor` | 用 `{}` 打开看板，或传入 `tab` 与 `task_id` 定位视图。 |
 
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
 同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
+
+## 用独立 Worktree 执行写任务
+
+不传 `isolation` 或指定 `"inplace"` 时，任务仍在调用目录执行，不需要 Git。要并行尝试两种实现，可分别向 `harness_start` 发起以下形式的调用。同步的 `harness_run` 使用相同参数，省去 `mode`。
+
+```json
+{
+  "harness": "claude",
+  "mode": "write",
+  "cwd": "/path/to/repo/packages/api",
+  "isolation": "worktree",
+  "prompt": "在当前模块补充输入校验和单元测试，不执行 Git 写操作。"
+}
+```
+
+- 要求本机 Git 可执行，仓库有可解析的 `HEAD`。仅支持写模式，不能同时传 `session_key`。每次调用都使用独立的 detached 工作树，基线固定为提交任务时的 `HEAD`。主仓已暂存、未暂存和未跟踪的本地内容都不会复制过去。
+- 示例中的 Harness 从新工作树的 `packages/api` 启动。子目录必须存在于基线中。查看同步结果或用 `harness_status` 查询异步任务，读取 `worktree.worktree_path` 和 `base_commit`。
+- 子代理启动后，无论成功、失败、取消或中断，都尽量保留目录供检查。任务详情和看板提供变更路径及已跟踪文件差异统计。路径最多 200 条，统计最多 16 KiB。遇到 `diff_truncated` 时请进入工作树核对完整内容。未跟踪文件会出现在路径列表中，不计入 `diff_stat`。
+- HarnessCue 不改变主仓分支、暂存区或工作区文件，也不代为执行 Git 提交、合并、变基或推送。工作树与主仓共享 Git 对象和引用，工作目录隔离不能限制有本机权限的子代理访问其他绝对路径。只委派可信任务。
+
+### 查看与清理
+
+以下三行分别是传给 `harness_worktrees` 的独立参数示例。请替换仓库根路径和实际 ID。
+
+```jsonl
+{"action":"list","repo_root":"/path/to/repo"}
+{"action":"remove","worktree_id":"wt-实际ID"}
+{"action":"prune","repo_root":"/path/to/repo"}
+```
+
+**清理会永久删除工作树中的改动和未跟踪文件。** 先检查并另行保存需要的内容。看板任务详情中的「清理 Worktree」会要求确认。列表最多返回最近 100 条未移除记录，并受响应体积限制。未指定 `repo_root` 的 `prune` 会按每批 32 条检查所有托管记录，包括列表中未显示的工作树。批量清理逐个按 ID 执行，不运行仓库级 `git worktree prune`。取消批量请求时，已取得清理权的当前条目先完成收尾，不再开始下一条。
+
+共享同一 SQLite 库的宿主会互相检查写任务。只要工作树、它的父目录或子目录仍有排队中或运行中的写任务（含 `inplace`），清理就会被拒绝。正在清理时，重叠目录也不能接收新写任务。
+
+目录已手工删除时，只有在 Git 登记仍精确匹配且未锁定、原目录身份可核实时，才能按原路径移除登记。遇到 `failed`，请查看 `worktree.error`，用 `git worktree list --porcelain` 核对路径和锁定状态。不要通过改名或替换目录绕过验证。修改外置根配置后，要管理旧工作树请先恢复原配置。
 
 ## 看板
 
@@ -80,6 +116,7 @@ node src/cli.ts --print-config all
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
 | `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |
+| `HARNESSCUE_WORKTREE_ROOT` | 默认位于系统临时目录下的 `harnesscue-worktrees`。可指定独立的绝对路径。不能使用文件系统根、仓库的祖先或子目录，路径各级不得经符号链接或 junction 重定向。 |
 | `HARNESSCUE_DEPTH`、`HARNESSCUE_MAX_DEPTH` | 默认深度 0、最大深度 1。子进程自动递增深度，达到上限拒绝再次委派。 |
 | `HARNESSCUE_APP_HTML` | 开发时覆盖看板路径。只使用可信的非空 UTF-8 普通文件，文件及祖先目录均不能是符号链接或 junction，大小严格小于 10 MiB。下一次读取资源时生效。 |
 
@@ -87,6 +124,6 @@ node src/cli.ts --print-config all
 
 - 入口为 `missing` 或 `unverified` 时，检查宿主的 PATH、启动脚本、执行权限和诊断原因。若出现 `EPERM`，确认宿主允许创建子进程和管道。
 - 看板空白时，重新运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
-- 出现 `cleanup_incomplete` 时，检查残余进程和工作目录。该服务会阻止存在风险的目录及其父子目录继续写入。确认清理后再重启服务。
+- 出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。当前版本没有自动解锁工具，请由维护者在所有相关宿主停止并备份数据库后人工处理。
 - 任务归属其他服务时，从原宿主取消。数据库关闭或宿主异常退出后，遗留任务可能显示为 `interrupted`。检查工作目录后再决定是否重试写入。
 - 本机任务结果与会话绑定会持久化。脱敏无法识别所有自定义秘密，请避免将凭据直接写进提示词、会话键或日志。

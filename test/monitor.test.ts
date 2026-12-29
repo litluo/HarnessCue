@@ -137,7 +137,7 @@ test('one public monitor, private snapshot, selected task and redacted, bounded 
   try{
     await handshake()
     const tools=(await rpc('tools/list')).result.tools
-    assert.equal(tools.filter((t:any)=>!t._meta?.ui?.visibility).length,8)
+    assert.equal(tools.filter((t:any)=>!t._meta?.ui?.visibility).length,9)
     const [open,privateTool]=['harness_open_monitor','harness_app_snapshot'].map(name=>tools.find((t:any)=>t.name===name))
     assert.deepEqual(open._meta,{ui:{resourceUri:monitorUri},'com.google.antigravity/ui':{entrypoints:[
       {type:'aux_pane',title:'HarnessCue'},{type:'global',title:'HarnessCue'}]}})
@@ -204,7 +204,7 @@ test('unsupported explicit efforts never reach the model CLI',async t=>{
   }finally{await r.close()}
 })
 
-for(const version of ['2024-11-05','2025-03-26']) test('text-only host negotiates eight tools and live counts '+version,async()=>{
+for(const version of ['2024-11-05','2025-03-26']) test('text-only host negotiates nine tools and live counts '+version,async()=>{
   const runner=new Runner(new Storage(':memory:'))
   runner.list=async()=>inventory()
   try{
@@ -216,7 +216,7 @@ for(const version of ['2024-11-05','2025-03-26']) test('text-only host negotiate
       const {rpc,call,handshake}=client(runner)
       await handshake(caps,version)
       const list=(await rpc('tools/list')).result.tools
-      assert.equal(list.length,8)
+      assert.equal(list.length,9)
       assert.ok(!list.some((tool:{name:string})=>tool.name==='harness_app_snapshot'))
       assert.ok(!list.find((tool:{name:string})=>tool.name==='harness_open_monitor')._meta)
       assert.match((await call('harness_app_snapshot')).error.message,/MCP Apps/)

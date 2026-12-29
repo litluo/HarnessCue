@@ -44,6 +44,8 @@ export function validateEffort(catalog:Harness,model:string|null,effort:string|n
 }
 
 export type Turn={
+  workspace?:string
+  launched?:boolean
   lease?:Lease
   next?:Session|null
   beforeWrite?:()=>void
@@ -63,7 +65,8 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
   signal.throwIfAborted()
   const {path}=catalog
   if(!path || catalog.status!=='ready') throw new DomainError(catalog.preferenceError || 'Harness 入口未就绪，请运行 --doctor。')
-  const {harness,cwd:workspace,effective_mode:mode}=task
+  const {harness,effective_mode:mode}=task
+  const workspace=turn.workspace??task.cwd
   const adapter=harnessAdapter(harness)
   const ephemeral=input.ephemeral??!input.session_key
   const key=turn.lease?.key
@@ -77,8 +80,9 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
   const probe:CallProbe=async(flags,cwd,interaction)=>{
     await runProbeProcess(path,flags,15000,process.platform,{...preparedEnv,...interaction.env},cwd,signal,interaction)
   }
+  const protectedRoots=task.worktree?[task.worktree.repo_root,task.worktree.worktree_path]:workspace
   const scratchDir=adapter.prepareCallNeedsTempDir || mode==='text'
-    ? await scratch(workspace,mode==='text' && key?JSON.stringify(key):undefined):undefined
+    ? await scratch(protectedRoots,mode==='text' && key?JSON.stringify(key):undefined):undefined
   const tempDir=scratchDir?.dir
   try{
     // Do not build provisional flags from a stale default before native config resolution.
@@ -113,7 +117,7 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
           task.warning+=risk
           console.error(risk,task.task_id)
         }
-      })
+      },()=>{turn.launched=true})
     signal.throwIfAborted()
     task.usage=extractUsage(harness,result.stdout)
     try{

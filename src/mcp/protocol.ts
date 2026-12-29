@@ -80,7 +80,12 @@ export function createProtocol(runtime:Runtime){
           return rpcError(id,-32602,'harness_app_snapshot requires MCP Apps UI capability')
         const tool=tools.find(t=>t.name===params.name)
         const args=params.arguments===undefined?{}:params.arguments
-        if(!tool||!record(args)||!valid(tool.inputSchema,args)) return invalid()
+        if(!tool || !record(args)) return invalid()
+        if((tool.name==='harness_start' || tool.name==='harness_run') && args.isolation==='worktree'){
+          if(args.session_key!==undefined) return rpcError(id,-32602,'worktree 不支持 session_key')
+          if(args.mode!==undefined && args.mode!=='write') return rpcError(id,-32602,'worktree 仅支持 write 模式')
+        }
+        if(!valid(tool.inputSchema,args)) return invalid()
         const controller=new AbortController()
         const pending=active.get(id)??new Set<AbortController>()
         active.set(id,pending)

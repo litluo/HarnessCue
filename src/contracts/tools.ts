@@ -16,13 +16,31 @@ export interface Request {
   ephemeral?:boolean
   timeout_sec?:number
 }
-export type Start=Request & ({mode?:'write';cwd:string}|{mode:'read'|'text'})
+export type Isolation='inplace'|'worktree'
+export interface WorktreeSummary {
+  worktree_id:string
+  repo_root:string
+  worktree_path:string
+  base_commit:string
+  status:'active'|'retained'|'removed'|'failed'
+  changed_files:string[]
+  changed_files_total:number
+  diff_stat:string
+  diff_truncated?:boolean
+  cleaned_at?:number
+  error?:string
+}
+export type ManagedWorktree=WorktreeSummary & {task_id:string;cleanup_incomplete?:boolean}
+export type WorktreeResult={worktrees:ManagedWorktree[];removed?:number;skipped?:number;pending_updates?:number;truncated?:boolean}
+export type Start=Request & {isolation?:Isolation} & ({mode?:'write';cwd:string}|{mode:'read'|'text'})
 export interface Task {
   task_id:string
   harness:HarnessId
   cwd:string
   mode:Mode
   effective_mode:Mode
+  isolation?:Isolation
+  worktree?:WorktreeSummary
   model?:string|null
   effort?:string|null
   status:TaskState
@@ -56,6 +74,7 @@ export type MonitorHarness=Pick<Harness,'id'|'status'|'path'|'version'|'capabili
 export type MonitorSession=Pick<Session,'harness'|'session_key'|'cwd'|'model'|'effort'|'updated_at'> & {masked?:boolean}
 export interface Snapshot {
   tasks:Task[]
+  worktrees:ManagedWorktree[]
   detail?:Task
   harnesses:MonitorHarness[]
   sessions:MonitorSession[]
@@ -66,7 +85,8 @@ export interface Inputs {
   harness_app_snapshot:{refresh_harnesses?:boolean;task_id?:string;limit?:number}
   harness_list:{refresh?:boolean;harness?:HarnessId}
   harness_ask:Request & {mode?:'text'|'read'}
-  harness_run:Request & {cwd:string}
+  harness_run:Request & {cwd:string;isolation?:Isolation}
+  harness_worktrees:{action:'list'|'remove'|'prune';worktree_id?:string;repo_root?:string}
   harness_start:Start
   harness_status:{task_id?:string;task_ids?:string[];wait_ms?:number;include_activity?:boolean;limit?:number}
   harness_cancel:{task_id:string}
@@ -78,6 +98,7 @@ export interface Outputs {
   harness_list:{harnesses:(Harness|MonitorHarness)[];truncated?:boolean}
   harness_ask:Task
   harness_run:Task
+  harness_worktrees:WorktreeResult
   harness_start:Pick<Task,'task_id'>
   harness_status:{tasks:Task[]}
   harness_cancel:Task

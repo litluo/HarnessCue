@@ -36,6 +36,17 @@ test('protocol versions, invalid requests, strict tool schemas',async()=>{
     assert.ok(check('harness_start',{...input,mode:'read'}))
     assert.ok(!check('harness_ask',{...input,mode:'write'}))
     assert.ok(!check('harness_run',{...input,cwd:' '}))
+    for(const tool of ['harness_run','harness_start']){
+      const write={...input,cwd:'/repo',isolation:'worktree'}
+      assert.ok(check(tool,write))
+      assert.ok(!check(tool,{...write,session_key:'invalid'}))
+      assert.ok(!check(tool,{...write,mode:'read'}))
+      assert.ok(!check(tool,{...write,mode:'text'}))
+      assert.ok(check(tool,{...write,isolation:'inplace',session_key:'ok'}))
+    }
+    assert.ok(check('harness_worktrees',{action:'remove',worktree_id:'wt-id'}))
+    assert.ok(!check('harness_worktrees',{action:'remove'}))
+    assert.ok(!check('harness_worktrees',{action:'prune',worktree_id:'wt-id'}))
     assert.ok(!check('harness_ask',{...input,model:'--config'}))
     assert.ok(!check('harness_status',{task_ids:[]}))
     assert.ok(!check('harness_sessions',{action:'delete'}))
@@ -90,7 +101,7 @@ test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous
     assert.equal(uri,'ui://harnesscue/monitor.html')
     assert.match((await request('resources/read',{uri})).result.contents[0].text,/HarnessCue Monitor/)
     const listed=(await request('tools/list')).result.tools
-    assert.equal(listed.length,9)
+    assert.equal(listed.length,10)
     assert.ok(listed.every((tool:any)=>tool.annotations && tool.inputSchema.additionalProperties===false))
     const invalid=await request('tools/call',{name:'harness_status',arguments:{wait_ms:30001}})
     assert.equal(invalid.error.code,-32602)

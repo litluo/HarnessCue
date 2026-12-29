@@ -2,8 +2,8 @@ import type {Runner} from '../runner/index.ts'
 import type {Harness,ReasoningOptions} from '../contracts/agents.ts'
 import type {Inputs,Snapshot,MonitorHarness,MonitorSession,Task} from '../contracts/tools.ts'
 import {sanitizeActivityText as redact} from '../adapters/redaction.ts'
-import {displayTask,statusBudget} from '../storage/tasks.ts'
-import {displayHarness,displaySession,textBytes} from './display.ts'
+import {compactWorktree,displayTask,statusBudget} from '../storage/tasks.ts'
+import {displayHarness,displaySession,displayWorktrees,textBytes} from './display.ts'
 
 // Count both structuredContent and escaped JSON in the text block.
 function cost(value:unknown){
@@ -54,6 +54,7 @@ export async function monitorSummary(r:Runner,signal:AbortSignal){
 function taskView(task:Task,detail=false){
   const view=displayTask(task)
   if(!detail){
+    if(view.worktree) view.worktree=compactWorktree(view.worktree)
     delete view.reply
     delete view.activity
     delete view.error
@@ -62,10 +63,12 @@ function taskView(task:Task,detail=false){
     return view
   }
   // Preserve recent steps even when a large reply needs shortening.
-  while(cost(view)>160*1024){
+  while(cost(view)>132*1024){
     view.truncated=true
     if(view.reply && view.reply.length>4096) view.reply=view.reply.slice(0,Math.floor(view.reply.length/2))
     else if(view.activity && view.activity.length>1) view.activity=view.activity.slice(Math.ceil(view.activity.length/2))
+    else if(view.worktree && (view.worktree.diff_stat || view.worktree.changed_files.length))
+      view.worktree=compactWorktree(view.worktree)
     else{
       view.cwd=view.cwd.slice(-512)
       view.error=view.error?.slice(0,1024)
@@ -87,7 +90,7 @@ export async function snapshot(r:Runner,args:Inputs['harness_app_snapshot'],sign
   const harnesses=inventory.map(h=>catalog(displayHarness(h)))
   const tasks:Task[]=[],sessions:MonitorSession[]=[]
   let truncated=Boolean(detail?.truncated || harnesses.some(h=>h.truncated))
-  let budget=128*1024
+  let budget=104*1024
   for(const row of recent){
     const task=taskView(row)
     budget-=cost(task)
@@ -101,5 +104,6 @@ export async function snapshot(r:Runner,args:Inputs['harness_app_snapshot'],sign
     if(budget<0 || sessions.length===100){truncated=true;break}
     sessions.push(item)
   }
-  return {tasks,detail,harnesses,sessions,truncated}
+  const trees=displayWorktrees(await r.worktrees({action:'list'}),22*1024)
+  return {tasks,detail,harnesses,sessions,worktrees:trees.worktrees,truncated:truncated||Boolean(trees.truncated)}
 }

@@ -1,3 +1,5 @@
+import {DomainError} from '../adapters/utils.ts'
+import {Worktrees,immediate} from './worktrees.ts'
 import {DatabaseSync} from 'node:sqlite'
 import {mkdirSync} from 'node:fs'
 import {homedir} from 'node:os'
@@ -19,6 +21,16 @@ function migrate(db:DatabaseSync){
   try{
     if(!db.prepare('PRAGMA table_info(tasks)').all().some(row=>row.name==='preview'))
       db.exec('ALTER TABLE tasks ADD COLUMN preview TEXT')
+    if(!db.prepare('PRAGMA table_info(tasks)').all().some(row=>row.name==='effective_cwd')){
+      db.exec(`ALTER TABLE tasks ADD COLUMN effective_cwd TEXT;
+        UPDATE tasks SET effective_cwd=coalesce(
+          (SELECT worktree_path FROM worktrees WHERE task_id=tasks.id),json_extract(snapshot,'$.cwd'))
+        WHERE json_extract(snapshot,'$.mode')='write'`)
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_active_writers ON tasks(effective_cwd)
+        WHERE status IN ('queued','running') AND effective_cwd IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_write_risk ON tasks(effective_cwd)
+        WHERE effective_cwd IS NOT NULL AND json_extract(snapshot,'$.cleanup_incomplete')=1`)
     const names=db.prepare('PRAGMA table_info(sessions)').all().map(r=>r.name)
     if(!names.includes('version')) db.exec('ALTER TABLE sessions ADD COLUMN version INTEGER NOT NULL DEFAULT 0')
     if(!names.includes('leaseOwner')) db.exec('ALTER TABLE sessions ADD COLUMN leaseOwner TEXT')
@@ -27,6 +39,7 @@ function migrate(db:DatabaseSync){
 }
 
 export class Storage {
+  readonly worktrees:Worktrees
   readonly owner=registerOwner()
   private db:DatabaseSync
   private pendingReleases=new Map<Lease,Session|null|undefined>()
@@ -44,6 +57,7 @@ export class Storage {
         PRIMARY KEY(session_key,harness,cwd)
       );
     `)
+    this.worktrees=new Worktrees(this.db,this.owner)
     migrate(this.db)
     this.recover()
   }
@@ -52,25 +66,43 @@ export class Storage {
     const interrupt=this.db.prepare(`
       UPDATE tasks SET status='interrupted',preview=NULL,snapshot=json_set(snapshot,
         '$.status','interrupted','$.finished_at',?,
+        '$.cleanup_incomplete',CASE WHEN status='running' AND effective_cwd IS NOT NULL THEN json('true')
+          ELSE json_extract(snapshot,'$.cleanup_incomplete') END,
         '$.duration_ms',max(0,?-coalesce(json_extract(snapshot,'$.started_at'),json_extract(snapshot,'$.created_at'))))
       WHERE id=? AND owner=? AND status IN ('queued','running')`)
     const now=Date.now()
-    for(const row of pending){
-      if(inactive(String(row.owner))) interrupt.run(now,now,row.id,row.owner)
-    }
+    const dead=pending.filter(row=>inactive(String(row.owner)))
+    immediate(this.db,()=>{
+      for(const row of dead) interrupt.run(now,now,row.id,row.owner)
+      this.worktrees.recover()
+    })
   }
-  save(task:Task){
+  save(task:Task,effectiveCwd?:string){
     const safe=safeTask(task)
     const snapshot=JSON.stringify(safe)
     // Keep status reads bounded even when a batch references many multi-MiB replies.
     const preview=Buffer.byteLength(snapshot)>statusBudget
       ?JSON.stringify({...safe,truncated:true,reply:safe.reply?.slice(0,16384),activity:safe.activity?.slice(-8),error:safe.error?.slice(0,1024)})
       :null
-    const result=this.db.prepare(`INSERT INTO tasks(id,owner,status,snapshot,preview) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-      status=excluded.status,snapshot=excluded.snapshot,preview=excluded.preview
-      WHERE tasks.owner=excluded.owner AND tasks.status IN ('queued','running')`)
-      .run(task.task_id,this.owner,task.status,snapshot,preview)
-    if(!result.changes) throw new Error('任务归属或终态已变更。')
+    const target=task.mode==='write'?(effectiveCwd??task.worktree?.worktree_path??task.cwd):null
+    const active=task.status==='queued'||task.status==='running'
+    immediate(this.db,()=>{
+      if(active && target){
+        const reason=this.worktrees.writeBlockReason(target,task.task_id)
+        if(reason) throw new DomainError(reason)
+      }
+      const result=this.db.prepare(`INSERT INTO tasks(id,owner,status,snapshot,preview,effective_cwd)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        status=excluded.status,snapshot=excluded.snapshot,preview=excluded.preview
+        WHERE tasks.owner=excluded.owner AND tasks.status IN ('queued','running')`)
+        .run(task.task_id,this.owner,task.status,snapshot,preview,target)
+      if(!result.changes) throw new Error('任务归属或终态已变更。')
+      if(!active && safe.worktree) this.worktrees.finish(task.task_id,safe.worktree,Boolean(task.cleanup_incomplete))
+    })
+  }
+  markWriteRisk(taskId:string){
+    this.db.prepare(`UPDATE tasks SET snapshot=json_set(snapshot,'$.cleanup_incomplete',json('true'))
+      WHERE owner=? AND id=? AND status='running' AND effective_cwd IS NOT NULL`).run(this.owner,taskId)
   }
   monitorCounts(){
     return this.db.prepare(`SELECT
@@ -87,7 +119,16 @@ export class Storage {
   task(id:string,brief=false){
     const query=brief?'SELECT coalesce(preview,snapshot) AS snapshot FROM tasks WHERE id=?':'SELECT snapshot FROM tasks WHERE id=?'
     const row=this.db.prepare(query).get(id)
-    return row?safeTask(JSON.parse(String(row.snapshot))):undefined
+    if(!row) return
+    const task:Task=JSON.parse(String(row.snapshot))
+    if(task.worktree){
+      const record=this.worktrees.get(task.worktree.worktree_id)
+      if(record?.task_id===id){
+        task.worktree=record.summary
+        if(record.unsafe) task.cleanup_incomplete=true
+      }
+    }
+    return safeTask(task)
   }
   tasks(ids?:string[],limit=20):Task[]{
     return this.statuses(ids,limit).map(({id})=>this.task(id)!)
