@@ -11,17 +11,6 @@
 
 ---
 
-## 核心特性
-
-- **复用本机已有订阅（BYOS）**：直接探测并调用本机已登录的 CLI / Desktop 内置 Harness，不代理 API 计费，运行期仅依赖 `smol-toml` 与 `yaml` 两个轻量包。
-- **服务端只读异步模式（`--read-only`）**：针对只有只读需求或单次调用有超时限制的宿主，支持通过 `--read-only` / `HARNESSCUE_READ_ONLY=1` 在协议层与运行时双层禁用写入和工作树清理，同时开放 `harness_start` + `harness_status(wait_ms: 150000)` + `harness_cancel`，稳稳完成长时多模型审阅。
-- **内置 MCP Apps 实时监控看板**：内嵌单文件自包含 HTML（`ui://harnesscue/monitor.html`），在支持 MCP Apps 的宿主（如 Antigravity）内直接呈现任务监控、Harness/模型目录与会话管理三视图，无需额外 Web 端口；非 Apps 宿主自动降级为文本状态摘要。
-- **可选非侵入式 Git Worktree 隔离**：写任务默认在调用目录串行执行（同宿主重叠目录自动排队、跨宿主拒绝并发写冲突），也支持传入 `isolation: "worktree"` 在外置临时目录基于当前 `HEAD` 隔离并行开发；仅回报变更路径与差异统计，**绝不代为执行 `commit` / `merge` / `rebase` / `push`**，清理时默认保护未保存改动并提供 `dry_run` 预览。
-- **跨宿主 SQLite 稳健恢复与会话复用**：任务状态、活动摘要与会话租约持久化于本机 SQLite WAL；支持存活宿主动态识别并恢复已崩溃宿主的遗留任务、终态补写失败告警与停机应急摘要，以及可选的实验性 Codex `app-server` 内存无痕多轮复用与空闲卡死检测（`idle_timeout_sec`）。
-- **防递归与凭据脱敏护栏**：被调子代理默认禁用外呼 MCP 并受 `HARNESSCUE_DEPTH` 深度熔断保护，配合跨事件流式正则脱敏、Windows 进程树终止与写风险锁（`--risks` / `--unlock`）以及 stdio 帧长/并发/输出字节预算。
-
----
-
 ## 环境要求
 
 - **基础运行环境**：Node.js `>= 24.22.1`、pnpm `11`。
@@ -124,6 +113,17 @@ node src/cli.ts --print-config codex --read-only
   "prompt": "为参数校验模块补充边界单测，不执行 Git 提交。"
 }
 ```
+
+---
+
+## 核心特性
+
+- **复用本机已有订阅（BYOS）**：直接探测并调用本机已登录的 CLI / Desktop 内置 Harness，不代理 API 计费，运行期仅依赖 `smol-toml` 与 `yaml` 两个轻量包。
+- **服务端只读异步模式（`--read-only`）**：针对只有只读需求或单次调用有超时限制的宿主，支持通过 `--read-only` / `HARNESSCUE_READ_ONLY=1` 在协议层与运行时双层禁用写入和工作树清理，同时开放 `harness_start` + `harness_status(wait_ms: 150000)` + `harness_cancel`，稳稳完成长时多模型审阅。
+- **内置 MCP Apps 实时监控看板**：内嵌单文件自包含 HTML（`ui://harnesscue/monitor.html`），在支持 MCP Apps 的宿主（如 Antigravity）内直接呈现任务监控、Harness/模型目录与会话管理三视图，无需额外 Web 端口；非 Apps 宿主自动降级为文本状态摘要。
+- **可选非侵入式 Git Worktree 隔离**：写任务默认在调用目录串行执行（同宿主重叠目录自动排队、跨宿主拒绝并发写冲突），也支持传入 `isolation: "worktree"` 在外置临时目录基于当前 `HEAD` 隔离并行开发；仅回报变更路径与差异统计，**绝不代为执行 `commit` / `merge` / `rebase` / `push`**，清理时默认保护未保存改动并提供 `dry_run` 预览。
+- **跨宿主 SQLite 稳健恢复与会话复用**：任务状态、活动摘要与会话租约持久化于本机 SQLite WAL；支持存活宿主动态识别并恢复已崩溃宿主的遗留任务、终态补写失败告警与停机应急摘要，以及可选的实验性 Codex `app-server` 内存无痕多轮复用与空闲卡死检测（`idle_timeout_sec`）。
+- **防递归与凭据脱敏护栏**：被调子代理默认禁用外呼 MCP 并受 `HARNESSCUE_DEPTH` 深度熔断保护，配合跨事件流式正则脱敏、Windows 进程树终止与写风险锁（`--risks` / `--unlock`）以及 stdio 帧长/并发/输出字节预算。
 
 ---
 
