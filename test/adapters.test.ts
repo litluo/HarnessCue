@@ -1,0 +1,153 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {harnessAdapters,harnessAdapter} from '../src/adapters/registry.ts'
+import {codexPlatformPolicy} from '../src/adapters/codex-platform-policy.ts'
+import {extractUsage} from '../src/adapters/usage.ts'
+import {reasoningOptions} from '../src/contracts/agents.ts'
+import {harnessInventory} from '../src/harnesses/index.ts'
+
+const opts={ephemeral:false,model:null,effort:null}
+const samples={
+  codex:[{type:'thread.started',thread_id:'abc'},{type:'item.completed',item:{type:'reasoning',text:'check'}},
+    {type:'turn.completed',usage:{input_tokens:4}},'thread abc not found'],
+  claude:[{type:'system',subtype:'init',session_id:'abc'},{type:'assistant',message:{content:[{type:'thinking',thinking:'check'}]}},
+    {type:'result',usage:{input_tokens:4}},'No conversation found with session ID: abc'],
+  antigravity:[{event:'init',conversation_id:'abc'},{event:'step_update',step_update:{step_type:'thought',thought_delta:'check'}},
+    {event:'result',result:{usageMetadata:{promptTokenCount:4}}},'conversation "abc" not found'],
+  dsh:[{type:'session',sessionId:'abc'},{type:'thinking',text:'check'},
+    {type:'status',phase:'step_end',step:1,turn:1,usage:{input:4,cacheReadTokens:3}},'session "abc" does not exist']
+} as const
+
+for(const a of harnessAdapters) test(a.id+' isolation, events and session contract',()=>{
+  const text=a.buildTextCall(opts),read=a.buildWorkspaceReadCall(opts)
+  const write=a.capabilities.supportsWrite?a.buildWriteCall(opts):undefined
+  assert.ok(text.scratch)
+  assert.equal(!!read.scratch,!a.capabilities.supportsWorkspaceRead)
+  assert.ok(!write?.scratch)
+  if(!write) assert.throws(()=>a.buildWriteCall(opts),/MCP/)
+  for(const {flags} of write?[text,read,write]:[text,read]){
+    switch(a.id){
+      case 'codex':assert.ok(flags.includes('mcp_servers={}'));break
+      case 'claude':assert.ok(flags.includes('--strict-mcp-config'));break
+      case 'antigravity':
+        assert.ok(flags.includes('--sandbox') && flags.includes('--disable-slash-commands'))
+        assert.ok(JSON.parse(flags[flags.indexOf('--settings')+1]).permissions.deny.includes('mcp(*)'))
+        break
+      case 'dsh':assert.ok(flags.includes('headless') && flags.includes('never'));break
+      case 'copilot':assert.ok(flags.includes('--disable-builtin-mcps') && !flags.includes('--allow-all-tools'))
+    }
+  }
+  if(a.id==='copilot'){
+    assert.ok(read.flags.includes('--deny-tool=*'))
+    assert.equal(a.capabilities.supportsSessionResume,false)
+    assert.equal(a.parseStreamLine!('hello','stdout')[0].detail,'hello')
+    assert.equal(extractUsage(a.id,'plain'),null)
+    return
+  }
+  const [session,thinking,usage,stderr]=samples[a.id]
+  const stdout=[session,thinking,usage].map(row=>JSON.stringify(row)).join('\n')
+  const failure={code:1,stdout:'',stderr}
+  assert.equal(a.extractSessionId!({code:0,stdout,stderr:''}),'abc')
+  assert.equal(a.isMissingSessionError!(failure,'abc'),true)
+  assert.equal(a.isMissingSessionError!(failure,'other'),false)
+  assert.equal(a.isMissingSessionError!({...failure,stderr:stderr+' 401 unauthorized'},'abc'),false)
+  assert.equal(a.parseStreamLine!(JSON.stringify(thinking),'stdout')[0].kind,'thinking')
+  assert.equal(extractUsage(a.id,stdout)?.inputTokens,4)
+  if(a.id==='dsh') assert.equal(extractUsage(a.id,stdout)?.cachedInputTokens,3)
+})
+
+test('DSH isolated overlay and both root env guards',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'hc-dsh-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const workspace=join(root,'repo')
+  mkdirSync(workspace)
+  const previous=process.env.DSH_HOME
+  process.env.DSH_HOME=join(root,'home')
+  t.after(()=>{if(previous) process.env.DSH_HOME=previous;else delete process.env.DSH_HOME})
+  const prepare=()=>harnessAdapter('dsh').prepareCall!({...opts,mode:'read',workspace,ephemeral:true,
+    effort:'high',tempDir:mkdtempSync(join(root,'temp-'))})
+  const call=await prepare()
+  assert.notEqual(call.env?.DSH_HOME,process.env.DSH_HOME)
+  const overlay=readFileSync(call.flags[call.flags.indexOf('--patch')+1],'utf8')
+  assert.match(overlay,/reasoningEffort: high/)
+  assert.match(overlay,/tool-bash\s+disabled: true/)
+  for(const [name,key] of [['.env','HARNESSCUE_DEPTH'],['.env.local','Git_DIR']]){
+    const file=join(workspace,name)
+    writeFileSync(file,'export '+key+'=bad')
+    await assert.rejects(prepare(),/环境文件/)
+    rmSync(file)
+  }
+})
+
+test('Codex offline config/read disables effective MCP and rechecks it',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'hc-codex-'))
+  const home=join(root,'home'),workspace=join(root,'repo'),tempDir=join(root,'temp')
+  for(const path of [home,workspace,tempDir]) mkdirSync(path)
+  const old=process.env.CODEX_HOME
+  process.env.CODEX_HOME=home
+  t.after(()=>{
+    if(old) process.env.CODEX_HOME=old
+    else delete process.env.CODEX_HOME
+    rmSync(root,{recursive:true,force:true})
+  })
+  t.mock.method(codexPlatformPolicy,'read',async()=>({systemDirectory:root}))
+  let calls=0
+  const call=await harnessAdapter('codex').prepareCall!({...opts,workspace,tempDir,mode:'read',
+    async probe(flags,cwd,io){
+      calls++
+      assert.equal(cwd,workspace)
+      assert.ok(flags.includes('app-server') && io.env?.HTTPS_PROXY?.includes('127.0.0.1'))
+      const sent:unknown[]=[]
+      io.onLine('{"id":1,"result":{}}',x=>sent.push(x))
+      assert.match(JSON.stringify(sent),/config\/read/)
+      const config={mcp_servers:{demo:{command:'demo',enabled:!flags.includes('mcp_servers.demo.enabled=false')}}}
+      io.onLine(JSON.stringify({id:2,result:{config,layers:[]}}),()=>{})
+    }})
+  assert.equal(calls,2)
+  assert.ok(call.flags.includes('mcp_servers.demo.enabled=false'))
+  assert.ok(call.resumeFlags!('abc').includes('sandbox_mode=read-only'))
+})
+
+test('Windows Appx discovery, model effort, coalesced cache and refresh',async()=>{
+  let calls=0
+  const scan=harnessInventory(()=>({}),{id:'codex',platform:'win32',home:'C:\\home',env:{PATH:''},
+    file:async path=>path.endsWith('resources\\codex.exe')?{realPath:path,executable:true}:null,
+    async run(path,flags){
+      if(path.endsWith('powershell.exe')) return 'C:\\WindowsApps\\OpenAI.Codex_1'
+      if(flags.includes('--version')){calls++;return 'codex-cli 1.2.3'}
+      return '{}'
+    }})
+  const [[entry]]=await Promise.all([scan(),scan()])
+  assert.equal(entry.source,'desktop-bundled')
+  assert.equal(entry.status,'ready')
+  assert.deepEqual(reasoningOptions({...entry,id:'dsh'},'deepseek-flash').levels,['off','low','high','max'])
+  await scan()
+  assert.equal(calls,1)
+  await scan(true)
+  assert.equal(calls,2)
+})
+
+test('one cancelled subscriber cannot interrupt another probe, last cancellation stops it',async()=>{
+  const starts:AbortSignal[]=[]
+  const scan=harnessInventory(()=>({claude:{mode:'custom',customPath:'/fake'}}),{
+    id:'claude',platform:'linux',file:async path=>({realPath:path,executable:true}),
+    run:async(_path,_flags,_timeout,signal)=>new Promise<string>((_,reject)=>{
+      starts.push(signal!)
+      signal!.addEventListener('abort',()=>reject(signal!.reason),{once:true})
+    })
+  })
+  const a=new AbortController(),b=new AbortController()
+  const first=scan(false,a.signal),second=scan(false,b.signal)
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  assert.equal(starts.length,1)
+  a.abort()
+  await assert.rejects(first)
+  assert.equal(starts[0].aborted,false)
+  b.abort()
+  await assert.rejects(second)
+  assert.equal(starts[0].aborted,true)
+  await scan.drain()
+})

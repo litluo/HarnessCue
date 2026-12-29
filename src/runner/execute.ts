@@ -1,0 +1,122 @@
+import {harnessAdapter} from '../adapters/registry.ts'
+import {DomainError} from '../adapters/utils.ts'
+import {extractUsage} from '../adapters/usage.ts'
+import type {ActivityInput} from '../adapters/redaction.ts'
+import type {CallProbe,PreparedCall,InvocationResult} from '../adapters/types.ts'
+import type {Task,Request,Session} from '../contracts/tools.ts'
+import type {Harness} from '../contracts/agents.ts'
+import type {Lease} from '../storage/sessions.ts'
+import {activityObject} from '../adapters/activity.ts'
+import {record} from '../harnesses/models.ts'
+import {scratch} from './scratch.ts'
+import {runProbeProcess} from '../harnesses/index.ts'
+import {childEnvironment} from './environment.ts'
+import {invoke} from './process.ts'
+
+// Only startup diagnostics may be replayed. Unknown events, plain output and a
+// successful exit without an explicit structured error are ambiguous.
+function rejectedBeforeTurn(result:InvocationResult){
+  if(result.code===null) return false
+  let failed=result.code!==0
+  for(const line of result.stdout.split(/\r?\n/)){
+    if(!line.trim()) continue
+    const event=activityObject(line)
+    if(event.type==='system' && event.subtype==='init' || event.event==='init') continue
+    if(event.type==='error' || event.type==='turn.failed' ||
+       (event.type==='result' && event.num_turns===0 && event.is_error===true) ||
+       (event.type==='final' && record(event.reason).kind==='error') ||
+       (event.event==='result' && record(event.result).num_turns===0 && record(event.result).error)){
+      failed=true
+      continue
+    }
+    return false
+  }
+  return failed
+}
+
+export type Turn={
+  lease?:Lease
+  next?:Session|null
+  beforeWrite?:()=>void
+  blockWrite?:(pid:number|undefined)=>void
+}
+
+export async function execute(task:Task,input:Request,catalog:Harness,turn:Turn,
+  signal:AbortSignal,emit:(event:ActivityInput)=>void){
+  for(let attempt=0;attempt<2;attempt++){
+    if(await invokeTurn(task,input,catalog,turn,signal,emit,attempt===0)) return
+    emit({kind:'phase',label:'原生会话已失效，重新预检并创建会话'})
+  }
+}
+
+async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
+  signal:AbortSignal,emit:(event:ActivityInput)=>void,first:boolean){
+  signal.throwIfAborted()
+  const {path}=catalog
+  if(!path || catalog.status!=='ready') throw new DomainError(catalog.preferenceError || 'Harness 入口未就绪，请运行 --doctor。')
+  const {harness,cwd:workspace,effective_mode:mode}=task
+  const adapter=harnessAdapter(harness)
+  const ephemeral=input.ephemeral??!input.session_key
+  const key=turn.lease?.key
+  const model=input.model??null,effort=input.effort??null
+  const options={model,effort,ephemeral,catalog}
+  const build=mode==='write'?adapter.buildWriteCall:mode==='read'?adapter.buildWorkspaceReadCall:adapter.buildTextCall
+  const base=build(options)
+  const env=childEnvironment()
+  const preparedEnv=adapter.prepareEnvironment?await adapter.prepareEnvironment(env):env
+  const probe:CallProbe=async(flags,cwd,interaction)=>{
+    await runProbeProcess(path,flags,15000,process.platform,{...preparedEnv,...interaction.env},cwd,signal,interaction)
+  }
+  const scratchDir=adapter.prepareCallNeedsTempDir || base.scratch
+    ? await scratch(workspace,base.scratch && key?JSON.stringify(key):undefined):undefined
+  const tempDir=scratchDir?.dir
+  try{
+    const call:PreparedCall=await adapter.prepareCall?.({...options,mode,workspace,tempDir,probe})??base
+    const cwd=call.scratch?tempDir:workspace
+    if(!cwd) throw new DomainError('缺少隔离调用目录。')
+    const childEnv={...preparedEnv,...call.env}
+    if(mode!=='write') adapter.preflightRead?.(workspace,cwd,childEnv)
+    const identity=call.sessionIdentity??(key && adapter.resolveSessionIdentity
+      ?await adapter.resolveSessionIdentity({...options,workspace:cwd})
+      :{model:model??catalog.configuredModel,effort})
+    const binding={mode,requestedModel:model,requestedEffort:effort,...identity}
+    const previous=first?turn.lease?.previous:undefined
+    const resume=identity.model!==null && previous && previous.mode===mode &&
+      previous.model===identity.model && previous.effort===identity.effort &&
+      previous.requestedModel===model && previous.requestedEffort===effort?previous.nativeSessionId:undefined
+    const flags=resume?(call.resumeFlags?.(resume)??build({...options,resumeSessionId:resume}).flags):call.flags
+    if(mode!=='write') adapter.preflightRead?.(workspace,cwd,childEnv)
+    if(mode==='write') turn.beforeWrite?.()
+    const result=await invoke(path,flags,input.prompt,cwd,signal,childEnv,adapter,emit,
+      (warning,pid)=>{
+        task.cleanup_incomplete=true
+        task.warning=warning
+        if(mode==='write'){
+          turn.blockWrite?.(pid)
+          const risk='写任务的工作区可能仍有残余后代进程，请检查后再继续操作。'
+          task.warning+=risk
+          console.error(risk,task.task_id)
+        }
+      })
+    signal.throwIfAborted()
+    task.usage=extractUsage(harness,result.stdout)
+    try{
+      task.reply=adapter.parseReply(result,mode==='write')
+    }catch(error){
+      if(!resume || !rejectedBeforeTurn(result) || !adapter.isMissingSessionError?.(result,resume)) throw error
+      turn.next=null
+      // No CLI transcript proves that arbitrary writes have not already happened.
+      if(mode==='write') throw new DomainError('写入会话已失效，无法确认是否产生副作用，未自动重试。')
+      return false
+    }
+    task.resumed=Boolean(resume)
+    if(key){
+      const nativeSessionId=adapter.extractSessionId?.(result)??resume
+      turn.next=nativeSessionId && identity.model!==null
+        ?{...key,...binding,nativeSessionId,updated_at:Date.now()}:null
+    }
+    return true
+  }finally{
+    await scratchDir?.dispose()
+  }
+}

@@ -1,0 +1,139 @@
+import {DatabaseSync} from 'node:sqlite'
+import {mkdirSync} from 'node:fs'
+import {homedir} from 'node:os'
+import {join,dirname} from 'node:path'
+import type {Task,Session,SessionFilter} from '../contracts/tools.ts'
+
+import {inactive,registerOwner,retireOwner} from './owner.ts'
+import {acquire,release,matching,type Lease} from './sessions.ts'
+import {safeTask,statusBudget} from './tasks.ts'
+
+export function dataDir(){
+  return process.env.HARNESSCUE_DATA_DIR || (process.platform==='win32'
+    ? join(process.env.LOCALAPPDATA || join(homedir(),'AppData','Local'),'HarnessCue')
+    : join(homedir(),'.local','share','harnesscue'))
+}
+
+function migrate(db:DatabaseSync){
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    if(!db.prepare('PRAGMA table_info(tasks)').all().some(row=>row.name==='preview'))
+      db.exec('ALTER TABLE tasks ADD COLUMN preview TEXT')
+    const names=db.prepare('PRAGMA table_info(sessions)').all().map(r=>r.name)
+    if(!names.includes('version')) db.exec('ALTER TABLE sessions ADD COLUMN version INTEGER NOT NULL DEFAULT 0')
+    if(!names.includes('leaseOwner')) db.exec('ALTER TABLE sessions ADD COLUMN leaseOwner TEXT')
+    db.exec('COMMIT')
+  }catch(error){db.exec('ROLLBACK');throw error}
+}
+
+export class Storage {
+  readonly owner=registerOwner()
+  private db:DatabaseSync
+  private pendingReleases=new Map<Lease,Session|null|undefined>()
+  constructor(path=process.env.HARNESSCUE_DB_PATH || join(dataDir(),'state.sqlite')){
+    if(path!==':memory:') mkdirSync(dirname(path),{recursive:true,mode:0o700})
+    this.db=new DatabaseSync(path)
+    this.db.exec(`
+      PRAGMA busy_timeout=5000;
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS tasks(
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, status TEXT NOT NULL, snapshot TEXT NOT NULL, preview TEXT
+      );
+      CREATE TABLE IF NOT EXISTS sessions(
+        session_key TEXT, harness TEXT, cwd TEXT, snapshot TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, leaseOwner TEXT,
+        PRIMARY KEY(session_key,harness,cwd)
+      );
+    `)
+    migrate(this.db)
+    this.recover()
+  }
+  recover(){
+    const pending=this.db.prepare("SELECT id,owner FROM tasks WHERE status IN ('queued','running')").all()
+    const interrupt=this.db.prepare(`
+      UPDATE tasks SET status='interrupted',preview=NULL,snapshot=json_set(snapshot,
+        '$.status','interrupted','$.finished_at',?,
+        '$.duration_ms',max(0,?-coalesce(json_extract(snapshot,'$.started_at'),json_extract(snapshot,'$.created_at'))))
+      WHERE id=? AND owner=? AND status IN ('queued','running')`)
+    const now=Date.now()
+    for(const row of pending){
+      if(inactive(String(row.owner))) interrupt.run(now,now,row.id,row.owner)
+    }
+  }
+  save(task:Task){
+    const safe=safeTask(task)
+    const snapshot=JSON.stringify(safe)
+    // Keep status reads bounded even when a batch references many multi-MiB replies.
+    const preview=Buffer.byteLength(snapshot)>statusBudget
+      ?JSON.stringify({...safe,truncated:true,reply:safe.reply?.slice(0,16384),activity:undefined,error:safe.error?.slice(0,1024)})
+      :null
+    const result=this.db.prepare(`INSERT INTO tasks(id,owner,status,snapshot,preview) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      status=excluded.status,snapshot=excluded.snapshot,preview=excluded.preview
+      WHERE tasks.owner=excluded.owner AND tasks.status IN ('queued','running')`)
+      .run(task.task_id,this.owner,task.status,snapshot,preview)
+    if(!result.changes) throw new Error('任务归属或终态已变更。')
+  }
+  statuses(ids?:string[],limit=20){
+    const filter=ids?.length?'WHERE id IN (SELECT value FROM json_each(?))':''
+    return this.db.prepare('SELECT id,status,owner FROM tasks '+filter+' ORDER BY rowid DESC LIMIT ?')
+      .all(...(ids?.length?[JSON.stringify(ids)]:[]),limit)
+      .map(row=>({id:String(row.id),status:String(row.status),owner:String(row.owner)}))
+  }
+  task(id:string,brief=false){
+    const query=brief?'SELECT coalesce(preview,snapshot) AS snapshot FROM tasks WHERE id=?':'SELECT snapshot FROM tasks WHERE id=?'
+    const row=this.db.prepare(query).get(id)
+    return row?safeTask(JSON.parse(String(row.snapshot))):undefined
+  }
+  tasks(ids?:string[],limit=20):Task[]{
+    return this.statuses(ids,limit).map(({id})=>this.task(id)!)
+  }
+  get hasPendingReleases(){return this.pendingReleases.size>0}
+  flushLeases(){
+    const deadline=Date.now()+100
+    for(const [lease,next] of [...this.pendingReleases]){
+      try{
+        // A false CAS result means the generation was reset or already released.
+        this.release(lease,next)
+        this.pendingReleases.delete(lease)
+      }catch{
+        this.pendingReleases.delete(lease)
+        this.pendingReleases.set(lease,next)
+      }
+      if(Date.now()>=deadline) break
+    }
+  }
+  finishLease(lease:Lease,next?:Session|null){
+    for(let attempt=0;attempt<3;attempt++){
+      try{this.release(lease,next);return true}catch{}
+    }
+    this.pendingReleases.set(lease,next)
+    return false
+  }
+  acquire(key:Required<SessionFilter>){
+    this.flushLeases()
+    if(this.pendingReleases.size>=64) throw new Error('会话租约待释放数量已达上限。')
+    return acquire(this.db,this.owner,key)
+  }
+  release(lease:Lease,next?:Session|null){return release(this.db,lease,next)}
+  bind(session:Session){
+    const {session_key,harness,cwd}=session
+    this.finishLease(this.acquire({session_key,harness,cwd}),session)
+  }
+  sessions(filter:SessionFilter={}):Session[]{
+    this.flushLeases()
+    const {where,values}=matching(filter)
+    return this.db.prepare('SELECT snapshot FROM sessions '+where+" AND snapshot!='null' ORDER BY rowid DESC")
+      .all(...values).map(row=>JSON.parse(String(row.snapshot)))
+  }
+  reset(filter:SessionFilter){
+    this.flushLeases()
+    const {where,values}=matching(filter)
+    return Number(this.db.prepare("UPDATE sessions SET snapshot='null',version=version+1,leaseOwner=NULL "+
+      where+" AND (snapshot!='null' OR leaseOwner IS NOT NULL)").run(...values).changes)
+  }
+  close(){
+    this.flushLeases()
+    if(this.pendingReleases.size) console.error('关闭时仍有未释放的会话租约',this.pendingReleases.size)
+    this.db.close()
+    retireOwner(this.owner)
+  }
+}

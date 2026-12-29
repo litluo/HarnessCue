@@ -1,0 +1,29 @@
+{
+  "name": "harnesscue",
+  "version": "0.1.0",
+  "description": "极简本地优先的多 Harness MCP 调度桥（HarnessCue）",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.0",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "bin": {
+    "harnesscue": "./src/cli.ts"
+  },
+  "scripts": {
+    "mcp": "node src/cli.ts",
+    "doctor": "node src/cli.ts --doctor",
+    "check": "tsc --noEmit",
+    "test": "node --test --test-isolation=none \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.4",
+    "typescript": "6.0.3"
+  }
+}

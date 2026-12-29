@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+import {appVersion} from './contracts/tools.ts'
+import {scanHarnesses} from './harnesses/index.ts'
+import {stdio} from './mcp/stdio.ts'
+
+const args=process.argv.slice(2)
+if(!args.length) await stdio().catch(error=>{
+  console.error('stdio transport stopped',error.code??error.message)
+  process.exitCode=1
+})
+else if(args.includes('--version')) console.log(appVersion)
+else if(args.includes('--doctor')){
+  const harnesses=await scanHarnesses()
+  const environment={version:appVersion,node:process.version,platform:process.platform,arch:process.arch}
+  if(args.includes('--json')) console.log(JSON.stringify({...environment,harnesses}))
+  else{
+    console.log('HarnessCue',appVersion,process.version,process.platform,process.arch)
+    for(const h of harnesses) console.log(h.id,h.status,h.version??'',h.path??'',h.preferenceError??h.candidates.find(c=>c.path===h.path)?.note??'')
+  }
+}else{
+  console.log('HarnessCue '+appVersion+'\n  harnesscue  启动 stdio MCP 服务\n  --doctor [--json]  探测本机入口\n  --version  版本\n  --help  帮助')
+  if(!args.includes('--help')) process.exitCode=1
+}

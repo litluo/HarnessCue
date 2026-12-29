@@ -10,17 +10,17 @@
 
 本页记录 HarnessCue 的分阶段演进路线，坚持「先做小做稳、日常高频可用，再按需克制扩展」的节奏。
 
-## Phase 0 · 仓库与规范初始化（当前）
+## Phase 0 · 仓库与规范初始化（已完成）
 
 - 初始化独立 Git 仓库（`main` / `dev` 双长期分支）与 Apache-2.0 协议。
 - 建立与 BranchCue 一致的协作入口、开发工作流、文档维护规范及初版产品、架构与路线图文档。
 
-## Phase 1 · `v0.1` 核心 MVP（抽离与跑通）
+## Phase 1 · `v0.1` 核心 MVP（已完成，待实机跨模型联调与发版）
 
-- 初始化 `package.json`、`tsconfig.json` 与测试脚手架（Node 24+，极简依赖）。
+- 初始化 `package.json`、`tsconfig.json` 与测试脚手架（Node 24+，仅 `smol-toml`、`yaml` 两项运行时依赖）。
 - 抽离并整理 5 家 Harness 适配器（Codex、Claude Code、DeepSeek Harness、Antigravity、Copilot CLI）、本机入口探测与模型/思考强度目录解析。
-- 实现 `stdio` MCP 服务端、双层防递归隔离、轻量 SQLite（`tasks` / `sessions`）以及核心工具集（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
-- 补齐统一 Adapter 契约测试、防递归测试与 `cli --doctor` 环境诊断，并在主力客户端完成真实跨 Harness 冒烟实测。
+- 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
+- 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
 ## Phase 2 · `v0.2` 日常体验打磨
 
