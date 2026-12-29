@@ -132,6 +132,7 @@ export async function diagnoseClient(client: string) {
       localJoin(process.env.COPILOT_HOME || localJoin(home, '.copilot'), 'mcp-config.json')
     ],
     antigravity: [
+      localJoin(home, '.gemini', 'config', 'plugins', 'harnesscue', 'mcp_config.json'),
       localJoin(agy, 'mcp_config.json'),
       localJoin(agy, 'plugins', 'harnesscue', 'mcp_config.json'),
       localJoin(home, '.gemini', 'antigravity-cli', 'plugins', 'harnesscue', 'mcp_config.json'),
@@ -223,19 +224,24 @@ export async function diagnoseClient(client: string) {
   )
   const allow = config.enabled_tools ?? config.tools
   const deny = config.disabled_tools
+  const toolBlocked = (name: string) => {
+    if (Array.isArray(deny) && deny.includes(name)) return true
+    if (allow === undefined) return false
+    if (Array.isArray(allow))
+      return !allow.includes(name) && !(client === 'copilot' && allow.includes('*'))
+    if (client === 'antigravity' && allow && typeof allow === 'object') {
+      const rule = record(record(allow)[name])
+      return rule.enabled === false || rule.disabled === true || rule.approval_mode === 'deny'
+    }
+    return true
+  }
   const missing = [
     'harness_start',
     'harness_status',
     'harness_cancel',
     'harness_open_monitor',
     'harness_app_snapshot'
-  ].filter(
-    (name) =>
-      (allow !== undefined &&
-        (!Array.isArray(allow) ||
-          (!allow.includes(name) && !(client === 'copilot' && allow.includes('*'))))) ||
-      (Array.isArray(deny) && deny.includes(name))
-  )
+  ].filter(toolBlocked)
   add(
     'tools',
     !server ? 'WARN' : missing.length ? 'WARN' : 'PASS',

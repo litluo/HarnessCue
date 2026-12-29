@@ -5,12 +5,13 @@ import {
   existsSync,
   mkdirSync,
   renameSync,
+  statSync,
   watch,
   writeFileSync,
   readFileSync,
   readdirSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { harnessAdapter } from '../src/adapters/registry.ts'
 import { Runner } from '../src/runner/index.ts'
@@ -309,15 +310,23 @@ test('Git leaves no command output files in the primary repository even with red
   const r = new Runner()
   const temp = join(repo, 'temp')
   mkdirSync(temp)
+  const beforeMtime = statSync(temp, { bigint: true }).mtimeNs
   for (const key of ['TEMP', 'TMP', 'TMPDIR']) env(t, key, temp)
   const writes: string[] = []
-  const watcher = watch(temp, (_type, name) => writes.push(String(name)))
+  const watcher = watch(temp, (_type, name) => {
+    const entry = String(name)
+    // macOS FSEvents can asynchronously echo mkdirSync(temp) itself right after watch() starts.
+    if (process.platform === 'darwin' && entry === basename(temp)) return
+    writes.push(entry)
+  })
   try {
     const task = await r.start(input).done
     assert.equal(task.status, 'succeeded', task.error)
     await remove(r, task.worktree!.worktree_id)
     await delay(50)
     assert.deepEqual(writes, [])
+    assert.deepEqual(readdirSync(temp), [])
+    assert.equal(statSync(temp, { bigint: true }).mtimeNs, beforeMtime)
   } finally {
     watcher.close()
     await r.close()
@@ -400,6 +409,7 @@ test('Codex and DSH reject scratch inside the original repository before creatin
   const { root, input, repo, trees } = await fixture(t)
   const temp = join(repo, 'private-temp')
   mkdirSync(temp)
+  const beforeMtime = statSync(temp, { bigint: true }).mtimeNs
   for (const key of ['TEMP', 'TMP', 'TMPDIR']) env(t, key, temp)
   for (const id of ['CODEX', 'DSH']) {
     env(t, 'HARNESSCUE_ENTRY_' + id, process.env.HARNESSCUE_ENTRY_CLAUDE!)
@@ -411,7 +421,11 @@ test('Codex and DSH reject scratch inside the original repository before creatin
   )
   env(t, 'FIXTURE_VERSION', 'codex-cli 1.2.3')
   const writes: string[] = []
-  const watcher = watch(temp, (_, name) => writes.push(String(name)))
+  const watcher = watch(temp, (_, name) => {
+    const entry = String(name)
+    if (process.platform === 'darwin' && entry === basename(temp)) return
+    writes.push(entry)
+  })
   const r = new Runner()
   try {
     for (const harness of ['codex', 'dsh'] as const) {
@@ -424,6 +438,7 @@ test('Codex and DSH reject scratch inside the original repository before creatin
     await delay(50)
     assert.deepEqual(writes, [])
     assert.deepEqual(readdirSync(temp), [])
+    assert.equal(statSync(temp, { bigint: true }).mtimeNs, beforeMtime)
     assert.deepEqual(readdirSync(trees), [])
     assert.ok(!existsSync(join(root, 'invocations')))
   } finally {
