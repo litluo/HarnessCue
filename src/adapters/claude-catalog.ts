@@ -1,5 +1,5 @@
 import {homedir} from 'node:os'
-import {join} from 'node:path'
+import {isAbsolute,join,parse} from 'node:path'
 import {type ReasoningOptions} from '../contracts/agents.ts'
 import {isEffortId,isModelId,jsonFile,record} from '../harnesses/models.ts'
 import type {Catalog} from './types.ts'
@@ -143,8 +143,11 @@ function clampedEffort(requested:unknown,levels:string[],order:string[]){
 }
 
 // Only publish model IDs and effort values. Settings may contain unrelated credentials.
-async function workspaceCatalog(claude:Catalog,workspace:string,session?:{model:string|null}){
-  const settings=await Promise.all([jsonFile(userConfig(),'settings.json'),jsonFile(workspace,'.claude/settings.json'),jsonFile(workspace,'.claude/settings.local.json')])
+async function workspaceCatalog(claude:Catalog,workspace:string|undefined,session?:{model:string|null}){
+  const root=userConfig()
+  const absolute=isAbsolute(root) && (process.platform!=='win32' || parse(root).root.length>1)
+  const settings=await Promise.all([workspace || absolute?jsonFile(root,'settings.json'):record({}),
+    ...(workspace?[jsonFile(workspace,'.claude/settings.json'),jsonFile(workspace,'.claude/settings.local.json')]:[])])
   const models=new Set<string>(claude.models)
   function add(id:unknown){if(isModelId(id)) models.add(id)}
   const env=Object.assign(Object.create(null),...settings.map(s=>record(s.env)),process.env)

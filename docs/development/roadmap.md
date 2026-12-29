@@ -15,19 +15,19 @@
 - 初始化独立 Git 仓库（`main` / `dev` 双长期分支）与 Apache-2.0 协议。
 - 建立与 BranchCue 一致的协作入口、开发工作流、文档维护规范及初版产品、架构与路线图文档。
 
-## Phase 1 · `v0.1` 核心 MVP（已完成，待实机跨模型联调与发版）
+## Phase 1 · `v0.1` 核心 MVP（已完成）
 
 - 初始化 `package.json`、`tsconfig.json` 与测试脚手架（Node 24+，仅 `smol-toml`、`yaml` 两项运行时依赖）。
 - 抽离并整理 5 家 Harness 适配器（Codex、Claude Code、DeepSeek Harness、Antigravity、Copilot CLI）、本机入口探测与模型/思考强度目录解析。
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（按 `2A → 2B → 2C` 分段推进）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.1` 稳定性收口）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
 - 扩展 MCP 协议层支持 `resources/list` 与 `resources/read`，提供符合 SEP-1865 规范的轻量单文件自包含 HTML 看板 `ui://harnesscue/monitor.html`（开发构建期使用 `esbuild` + `@modelcontextprotocol/ext-apps`，运行期零新增依赖、零独立端口）。
-- 仅向模型新增 1 个入口工具 `harness_open_monitor`（支持 Antigravity `aux_pane` 与 `global` 入口），看板内部的轮询刷新、取消任务、刷新扫描与重置会话通过 `visibility: ["app"]` 私有工具执行，不污染模型上下文；视图覆盖任务监控、5 家 Harness/模型目录与会话管理三块只读与轻量控制能力，不做聊天输入框。
+- 仅向模型新增 1 个入口工具 `harness_open_monitor`（支持 Antigravity `aux_pane` 与 `global` 入口），看板轮询和刷新扫描调用私有工具 `harness_app_snapshot`。取消任务、重置会话与清理工作树分别复用受控公开工具 `harness_cancel`、`harness_sessions` 和 `harness_worktrees`。看板不提供任务派发入口。
 - 新增 `harnesscue --print-config <antigravity|codex|claude|dsh|copilot|all>` 一键配置生成与 `docs/guide/user-guide.md` 使用指南。
 - 顺手收口 Phase 1 遗留轻量 P2：不受支持的显式 `effort` 参数明确拒绝（P2-04）、区分 MCP batch 协议非法与容量超限错误码（P2-02）。
 
@@ -40,6 +40,10 @@
 
 - 评估并实现 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=exec | app-server`），支持内存级无痕多轮复用并保持同等防递归隔离。
 - 新增空闲卡死检测（`idle_timeout_sec`），与总超时 `timeout_sec` 互补。
+
+### `v0.2.0-rc.1` 发布前验证（进行中）
+
+聚焦工作树成果保护、重叠写目录互斥、风险锁人工核实与解除。同步校验全局 Claude 模型目录、状态等待上限和版本来源。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 

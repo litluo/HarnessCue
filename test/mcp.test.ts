@@ -44,7 +44,11 @@ test('protocol versions, invalid requests, strict tool schemas',async()=>{
       assert.ok(!check(tool,{...write,mode:'text'}))
       assert.ok(check(tool,{...write,isolation:'inplace',session_key:'ok'}))
     }
-    assert.ok(check('harness_worktrees',{action:'remove',worktree_id:'wt-id'}))
+    assert.ok(check('harness_status',{wait_ms:150000}))
+    assert.ok(!check('harness_status',{wait_ms:150001}))
+    assert.ok(check('harness_worktrees',{action:'remove',worktree_id:'wt-id',dry_run:true,force:true}))
+    assert.ok(check('harness_worktrees',{action:'prune',all_repos:true,dry_run:true}))
+    assert.ok(!check('harness_worktrees',{action:'prune',all_repos:'true'}))
     assert.ok(!check('harness_worktrees',{action:'remove'}))
     assert.ok(!check('harness_worktrees',{action:'prune',worktree_id:'wt-id'}))
     assert.ok(!check('harness_ask',{...input,model:'--config'}))
@@ -103,7 +107,7 @@ test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous
     const listed=(await request('tools/list')).result.tools
     assert.equal(listed.length,10)
     assert.ok(listed.every((tool:any)=>tool.annotations && tool.inputSchema.additionalProperties===false))
-    const invalid=await request('tools/call',{name:'harness_status',arguments:{wait_ms:30001}})
+    const invalid=await request('tools/call',{name:'harness_status',arguments:{wait_ms:150001}})
     assert.equal(invalid.error.code,-32602)
     const harness='claude'
     assert.equal((await call('list',{harness,refresh:true})).harnesses[0].status,'ready')

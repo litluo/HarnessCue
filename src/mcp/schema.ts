@@ -1,5 +1,5 @@
 import {harnessNames} from '../contracts/agents.ts'
-import {monitorUri,type Inputs} from '../contracts/tools.ts'
+import {monitorUri,maxWaitMs,type Inputs} from '../contracts/tools.ts'
 
 interface Schema {
   pattern?:string
@@ -46,9 +46,11 @@ const base={harness,prompt:string(1048576),cwd,session_key,ephemeral:boolean,tim
   model:string(256,'^[a-zA-Z0-9][a-zA-Z0-9_.:@/+\\[\\]-]{0,255}$'),effort:string(24,'^[a-z][a-z0-9_-]{0,23}$')}
 const read={...base,mode:choice('read','text')}
 const write={...base,isolation:choice('inplace','worktree')}
-const managed=object({action:choice('list','remove','prune'),worktree_id:string(),repo_root:cwd},'action')
-managed.anyOf=[object({action:choice('list','prune'),repo_root:cwd},'action'),
-  object({...managed.properties,action:choice('remove')},'action','worktree_id')]
+const cleanup={dry_run:boolean,force:boolean}
+const managed=object({...cleanup,all_repos:boolean,action:choice('list','remove','prune'),worktree_id:string(),repo_root:cwd},'action')
+managed.anyOf=[object({action:choice('list'),repo_root:cwd},'action'),
+  object({...cleanup,action:choice('prune'),repo_root:cwd,all_repos:boolean},'action'),
+  object({...cleanup,repo_root:cwd,worktree_id:string(),action:choice('remove')},'action','worktree_id')]
 function writeSchema(asyncTask:boolean){
   const mode:Record<string,Schema>=asyncTask?{mode:choice('write')}:{}
   const {session_key:_,...isolated}=base
@@ -74,11 +76,11 @@ export const tools=[
     _meta:{ui:{visibility:['app']}}},
   tool('harness_list','探测本机入口、模型、思考强度与隔离能力。',object({refresh:boolean,harness}),true),
   tool('harness_ask','同步只读问答。有 cwd 默认 read，否则 text。不支持目录只读时降级为 text。',object(read,'harness','prompt'),true,true),
-  tool('harness_worktrees','列出托管工作树，按 ID 移除或批量清理已结束的工作树。清理会永久丢弃未保存的变更。',managed),
+  tool('harness_worktrees','列出托管工作树，按 ID 移除或批量清理已结束的工作树。prune 需 repo_root 或 all_repos:true。可用 dry_run 预览，仅在人工确认丢弃成果后传 force:true。',managed),
   tool('harness_run','同步写入。默认 inplace，可选 worktree 基于 HEAD 隔离，不支持 session_key。',writeSchema(false),false,true),
   tool('harness_start','异步委派并返回 task_id。默认 write，写入必须传 cwd。worktree 仅限写入且不支持 session_key。',writeSchema(true),false,true),
-  tool('harness_status','查询任务。wait_ms 等待任意指定任务完成，最多 30 秒。响应限制 512 KiB，截断时返回 truncated。',object({
-    task_id,task_ids:{type:'array',items:task_id,minItems:1,maxItems:100},wait_ms:integer(0,30000),
+  tool('harness_status','查询任务。wait_ms 等待任意指定任务完成，最多 150 秒。响应限制 512 KiB，截断时返回 truncated。',object({
+    task_id,task_ids:{type:'array',items:task_id,minItems:1,maxItems:100},wait_ms:integer(0,maxWaitMs),
     include_activity:boolean,limit:integer(1,100)}),true),
   tool('harness_cancel','取消排队任务或停止运行中的进程树。',object({task_id},'task_id')),
   tool('harness_sessions','按条件列出或重置会话绑定。无筛选条件时 reset 清除所有绑定。',

@@ -83,7 +83,7 @@ test('abort during Git remove preserves an unsafe registration and prevents anot
     const tree=(await r.start(input).done).worktree!
     const stalled=stall(t,'remove')
     const abort=new AbortController()
-    const pending=r.worktrees({action:'remove',worktree_id:tree.worktree_id},abort.signal)
+    const pending=r.worktrees({action:'remove',force:true,worktree_id:tree.worktree_id},abort.signal)
     await stalled.ready()
     abort.abort()
     await assert.rejects(pending,/取消/)

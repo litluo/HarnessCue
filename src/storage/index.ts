@@ -16,6 +16,8 @@ export function dataDir(){
     : join(homedir(),'.local','share','harnesscue'))
 }
 
+export const databasePath=()=>process.env.HARNESSCUE_DB_PATH || join(dataDir(),'state.sqlite')
+
 function migrate(db:DatabaseSync){
   db.exec('BEGIN IMMEDIATE')
   try{
@@ -43,7 +45,7 @@ export class Storage {
   readonly owner=registerOwner()
   private db:DatabaseSync
   private pendingReleases=new Map<Lease,Session|null|undefined>()
-  constructor(path=process.env.HARNESSCUE_DB_PATH || join(dataDir(),'state.sqlite')){
+  constructor(path=databasePath()){
     if(path!==':memory:') mkdirSync(dirname(path),{recursive:true,mode:0o700})
     this.db=new DatabaseSync(path)
     this.db.exec(`
@@ -90,6 +92,8 @@ export class Storage {
       if(active && target){
         const reason=this.worktrees.writeBlockReason(target,task.task_id)
         if(reason) throw new DomainError(reason)
+        if(this.worktrees.writerConflict(target,task.task_id) && task.status==='running')
+          throw new DomainError('重叠目录已有运行中的写任务。')
       }
       const result=this.db.prepare(`INSERT INTO tasks(id,owner,status,snapshot,preview,effective_cwd)
         VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET

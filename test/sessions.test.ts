@@ -69,7 +69,7 @@ test('unknown effective model never resumes or persists the input alias',async t
 test('two hosts share leases, reset generations, ownership errors and bounded remote waits',async t=>{
   const {cwd}=setup(t)
   const a=new Runner()
-  const input={...base,cwd,prompt:'slow'}
+  const input={...base,cwd,mode:'read' as const,prompt:'slow'}
   const first=a.start(input)
   const b=new Runner()
   try{

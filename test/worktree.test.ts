@@ -101,14 +101,14 @@ test('parallel jobs use distinct trees, active jobs are protected and another ho
     assert.equal(rows.length,2)
     assert.notEqual(rows[0].worktree_path,rows[1].worktree_path)
     await assert.rejects(remove(b,rows[0].worktree_id),/使用/)
-    assert.equal((await manage(b,{action:'prune'})).removed,0)
+    assert.equal((await manage(b,{action:'prune',all_repos:true,force:true})).removed,0)
     const results=await Promise.all(jobs.map(job=>job.done))
     for(const [i,task] of results.entries()){
       assert.equal(task.status,'succeeded',task.error)
       assert.equal(readFileSync(join(JSON.parse(task.reply!).cwd,'tracked file.txt'),'utf8').trim(),['worktree-a','worktree-b'][i])
     }
     assert.equal((await manage(b,{action:'list',repo_root:root})).worktrees.length,0)
-    assert.equal((await manage(b,{action:'prune',repo_root:repo})).removed,2)
+    assert.equal((await manage(b,{action:'prune',force:true,repo_root:repo})).removed,2)
     assert.equal((await manage(a,{action:'list'})).worktrees.length,0)
     for(const row of rows) assert.ok(!existsSync(row.worktree_path))
   }finally{await a.close();await b.close()}
@@ -240,13 +240,13 @@ test('cancellation summarizes edits and unconfirmed cleanup blocks only that tre
       assert.throws(()=>a.start({harness:'claude',cwd:tree.worktree_path,prompt:'blocked'}),/残余进程/)
     }
     await assert.rejects(remove(b,tree.worktree_id),/残余/)
-    assert.equal((await manage(b,{action:'prune'})).removed,0)
+    assert.equal((await manage(b,{action:'prune',all_repos:true,force:true})).removed,0)
     assert.ok(existsSync(tree.worktree_path))
     const main=await a.start({cwd:repo,harness:'claude',prompt:'safe'}).done
     assert.equal(main.status,'succeeded',main.error)
     const independent=await a.start(input).done
     assert.equal(independent.status,'succeeded',independent.error)
-    assert.equal((await manage(b,{action:'prune'})).removed,1)
+    assert.equal((await manage(b,{action:'prune',all_repos:true,force:true})).removed,1)
     assert.ok(existsSync(tree.worktree_path))
   }finally{await a.close();await b.close()}
 })

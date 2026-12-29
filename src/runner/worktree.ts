@@ -168,7 +168,28 @@ async function registration(tree:WorktreeSummary,signal?:AbortSignal){
   return entries[0]
 }
 
-async function discard(row:TreeRecord,signal?:AbortSignal){
+// The per-worktree index can outlive its checkout. Never inspect the main index instead.
+async function needsConfirmation(tree:WorktreeSummary,admin:string,entry:string[],present:boolean,signal?:AbortSignal){
+  if(!entry.includes('HEAD '+tree.base_commit)) return true
+  try{
+    if(!lstatSync(join(admin,'index')).isFile()) return true
+    if(!present){
+      const staged=await git(tree.repo_root,['--git-dir='+admin,'diff-index','--cached','--name-only','-z',
+        '--ignore-submodules=none',tree.base_commit,'--'],1,{signal})
+      return !!staged.text || staged.truncated
+    }
+    const files=await git(tree.worktree_path,['ls-files','-v','-z'],16*1024*1024,{signal})
+    if(files.truncated || /(?:^|\0)[a-zS] /.test(files.text)) return true
+    const status=await git(tree.worktree_path,['status','--porcelain=v1','-z','--untracked-files=normal','--ignored=matching'],1,{signal})
+    return !!status.text || status.truncated || revParse(tree.worktree_path,'--verify','HEAD')!==tree.base_commit
+  }catch(error){
+    if(error instanceof GitStopped || signal?.aborted) throw error
+    return true
+  }
+}
+
+type Cleanup={dry_run?:boolean;force?:boolean}
+async function discard(row:TreeRecord,signal?:AbortSignal,{dry_run,force}:Cleanup={}):Promise<'dirty'|void>{
   const tree=row.summary
   if(!row.identity) throw new DomainError('缺少原目录身份，无法安全清理。')
   const root=checkLocation(tree)
@@ -187,8 +208,13 @@ async function discard(row:TreeRecord,signal?:AbortSignal){
   const actual=identity(tree.worktree_path)
   if(actual) verify(row,common)
   else if(!entry.some(field=>/^prunable(?: |$)/.test(field))) throw unsafe()
+  if(force!==true && await needsConfirmation(tree,admin,entry,!!actual,signal)) return 'dirty'
+  if(dry_run) return
+  checkLocation(tree)
+  if(actual) verify(row,common)
+  if(identity(tree.worktree_path)!==actual) throw unsafe()
   // A missing but registered worktree can be removed by its exact path. Never prune the repository.
-  await git(tree.repo_root,['worktree','remove','--force','--',tree.worktree_path],0,{signal})
+  await git(tree.repo_root,['worktree','remove',...(force===true?['--force']:[]),'--',tree.worktree_path],0,{signal})
   checkLocation(tree)
   if(lstatSync(admin,{throwIfNoEntry:false}) || await registration(tree,signal))
     throw new DomainError('Git 仍保留目标工作树登记，未确认移除。')
@@ -212,7 +238,11 @@ export async function finishWorktree(store:Worktrees,row:TreeRecord,plan:Worktre
           task.warning='其他写任务使用过重叠目录，已保留工作树，未自动删除。'
           return
         }
-        await discard(row,signal)
+        if(await discard(row,signal)==='dirty'){
+          task.worktree={...summary,status:'retained',diff_truncated:true}
+          task.warning='工作树含未保存改动，已保留。'
+          return
+        }
       }else if(identity(summary.worktree_path)) throw unsafe()
       summary=removed(summary)
     }else{
@@ -229,17 +259,23 @@ export async function finishWorktree(store:Worktrees,row:TreeRecord,plan:Worktre
   task.worktree=summary
 }
 
-export async function removeWorktree(store:Worktrees,row:TreeRecord,blocked:(path:string)=>string|undefined,signal?:AbortSignal){
+export async function removeWorktree(store:Worktrees,row:TreeRecord,blocked:(path:string)=>string|undefined,signal:AbortSignal,options:Cleanup){
   if(row.busy || row.summary.status==='active') throw new DomainError('任务或工作树仍在使用，拒绝移除。')
   if(row.unsafe || blocked(row.summary.worktree_path)) throw new DomainError('工作树存在未确认的残余写进程，拒绝移除。')
   if(row.state==='removed') return true
   signal?.throwIfAborted()
-  store.claim(row)
+  const prior={...row}
+  store.claim(row,false,options.dry_run)
   try{
-    await discard(row,signal)
+    const result=await discard(row,signal,options)
+    if(result==='dirty'){
+      if(!options.dry_run) store.restoreClaim(row,prior)
+      return 'dirty' as const
+    }
+    if(options.dry_run) return true
   }catch(error){
     const failure=error instanceof DomainError?error:unsafe()
-    store.update(row,{...row.summary,status:'failed',error:failure.message},error instanceof GitStopped && error.incomplete)
+    if(!options.dry_run) store.update(row,{...row.summary,status:'failed',error:failure.message},error instanceof GitStopped && error.incomplete)
     throw failure
   }
   return store.confirmRemoval(row,removed(row.summary))

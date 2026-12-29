@@ -1,12 +1,12 @@
 # HarnessCue 使用指南
 
 > 类型：使用指南
-> 状态：草案
+> 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
 > 更新：2026-12-29
 > 关联：[文档导航](../README.md)、[产品概览与边界](../requirements/overview.md)、[阶段规划](../development/roadmap.md)
-> 工作状态：待审阅
+> 工作状态：已审阅
 
 HarnessCue 由本机客户端通过 stdio 拉起。可以从一个客户端委派另一个已登录的 CLI 做审阅或开发，并在支持 MCP Apps 的宿主里查看进度。服务不监听网络端口。
 
@@ -51,7 +51,7 @@ node src/cli.ts --print-config all
 | `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。缺少只读能力时降级为隔离纯文本，检查 `effective_mode`。 |
 | `harness_run` | 同步执行写任务。默认在指定 `cwd` 操作，可传 `isolation: "worktree"` 在独立目录中执行。 |
 | `harness_start` | 异步返回 `task_id`。默认 `write`，必须指定有效目录。审阅任务应显式传 `mode: "read"`。 |
-| `harness_status` | 传 `task_id` 或 `task_ids` 查询状态。可设 `include_activity: true` 查看近期活动，`wait_ms` 最多 30000。 |
+| `harness_status` | 传 `task_id` 或 `task_ids` 查询状态。可设 `include_activity: true` 查看近期活动，`wait_ms` 上限为 150000 毫秒（150 秒），任一目标结束即返回。 |
 | `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
 | `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
 | `harness_worktrees` | 用 `list` 查看托管工作树，`remove` 按 ID 删除一棵，`prune` 批量清理已结束且可安全删除的工作树。 |
@@ -60,6 +60,8 @@ node src/cli.ts --print-config all
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
 同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。默认传输下，`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
+
+默认 `inplace` 写入在同一服务中按目录互斥。同目录和父子目录的写任务会排队串行，其他目录可并行。共享同一任务库的另一宿主正在写入重叠目录时，请等它完成，或改用 `isolation: "worktree"` 在独立检出中并行开发。`read` 和 `text` 不受写目录互斥限制。
 
 ### 总超时与空闲超时
 
@@ -81,7 +83,7 @@ node src/cli.ts --print-config all
 
 单次传入 `idle_timeout_sec: 0` 可关闭全局空闲限制。长时间静默的推理、构建和测试可能触发空闲超时，请按任务调整。超时显示为 `failed`，错误信息会区分总超时与空闲超时。主动取消显示为 `cancelled`。以最先发生的停止原因为准。
 
-### 可选的 Codex 内存会话
+### Codex `app-server` 内存会话（实验性可选模式）
 
 在宿主启动 HarnessCue 的环境中设置 `HARNESSCUE_CODEX_TRANSPORT=app-server` 并重启服务。其他四家入口不受影响。使用支持 [Codex App Server](https://developers.openai.com/codex/app-server/) 的本机 CLI。默认的 `exec` 模式仍然可用。
 
@@ -112,15 +114,20 @@ node src/cli.ts --print-config all
 
 ### 查看与清理
 
-以下三行分别是传给 `harness_worktrees` 的独立参数示例。请替换仓库根路径和实际 ID。
+以下各行分别是传给 `harness_worktrees` 的独立参数示例。请替换仓库根路径和实际 ID。
 
 ```jsonl
 {"action":"list","repo_root":"/path/to/repo"}
 {"action":"remove","worktree_id":"wt-实际ID"}
-{"action":"prune","repo_root":"/path/to/repo"}
+{"action":"prune","repo_root":"/path/to/repo","dry_run":true}
+{"action":"prune","all_repos":true,"dry_run":true}
 ```
 
-**清理会永久删除工作树中的改动和未跟踪文件。** 先检查并另行保存需要的内容。看板任务详情中的「清理 Worktree」会要求确认。列表最多返回最近 100 条未移除记录，并受响应体积限制。未指定 `repo_root` 的 `prune` 会按每批 32 条检查所有托管记录，包括列表中未显示的工作树。批量清理逐个按 ID 执行，不运行仓库级 `git worktree prune`。取消批量请求时，已取得清理权的当前条目先完成收尾，不再开始下一条。
+先用 `dry_run: true` 预览 `remove` 或 `prune`。`would_remove` 列出预计移除的 ID，`skipped_dirty` 标识受保护的工作树。批量清理必须指定 `repo_root`，仅在明确传入 `all_repos: true` 且未指定目录时才跨仓扫描。列表及预览各清单最多显示 100 项，批量清理会处理范围内全部记录，请同时核对计数和 `truncated`。
+
+Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`remove` 默认拒绝，`prune` 默认跳过并计入 `skipped_dirty_count`。目录已消失时仍须核对登记。检查并另存需要的成果后，才可传 `force: true`。**在看板确认「清理 Worktree」会强制丢弃该工作树内未保存的成果。** 强制清理仍受目录身份、Git 锁、活跃任务与残余进程风险限制。
+
+批量清理按 ID 逐条执行，不运行仓库级 `git worktree prune`。取消批量请求后，当前清理项先完成收尾。
 
 共享同一 SQLite 库的宿主会互相检查写任务。只要工作树、它的父目录或子目录仍有排队中或运行中的写任务（含 `inplace`），清理就会被拒绝。正在清理时，重叠目录也不能接收新写任务。
 
@@ -156,6 +163,14 @@ node src/cli.ts --print-config all
 
 - 入口为 `missing` 或 `unverified` 时，检查宿主的 PATH、启动脚本、执行权限和诊断原因。若出现 `EPERM`，确认宿主允许创建子进程和管道。
 - 看板空白时，重新运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
-- 即使任务已结束，回收常驻进程时仍可能补记清理告警。出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。当前版本没有自动解锁工具，请由维护者在所有相关宿主停止并备份数据库后人工处理。
+- 即使任务已结束，回收常驻进程时仍可能补记清理告警。出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。按下方步骤在本机处理。
 - 任务归属其他服务时，从原宿主取消。数据库关闭或宿主异常退出后，遗留任务可能显示为 `interrupted`。检查工作目录后再决定是否重试写入。
 - 本机任务结果与会话绑定会持久化。脱敏无法识别所有自定义秘密，请避免将凭据直接写进提示词、会话键或日志。
+
+### 人工核实和解除风险锁
+
+在与服务相同的数据目录配置下运行以下命令。源码方式可把 `harnesscue` 换成 `node src/cli.ts`。
+
+1. 用 `harnesscue --risks` 或 `harnesscue --risks --json` 核对 ID、目录、宿主 PID 和任务状态。停止相关宿主，确认子进程和 Git 进程均已退出，备份修改。
+2. 用 `harnesscue --unlock <id>` 预览关联任务和工作树，逐项核实后再运行 `harnesscue --unlock <id> --confirm`。批量处理时先用 `harnesscue --unlock-all` 预览，确认全部范围后再用 `harnesscue --unlock-all --confirm`。
+3. 复查 `--risks`。仍在运行、宿主活跃或无法确认退出的记录会被拒绝。异常退出遗留的运行记录需先由服务启动恢复为终态。解除只清除风险标记，不终止进程、不删除目录，也不提供 MCP 解锁工具。

@@ -1,6 +1,6 @@
 # HarnessCue
 
-> 当前状态：`0.1.0` + Phase 2（内置看板、一键配置、Worktree 隔离、Codex 常驻无痕复用与空闲卡死检测）已完成（`dev` 分支） · 开源协议：Apache-2.0
+> 当前状态：`v0.2.0-rc.1` 发布前稳定性验证 · 开源协议：Apache-2.0
 
 **HarnessCue** 是一款**极简、本地优先（Local-First）的多 Harness MCP 调度桥**。
 
@@ -10,8 +10,15 @@
 
 - **复用本机已有订阅（BYOS）**：直接探测并调用本机已登录的 CLI / Desktop 内置 Harness，不代理 API 计费。
 - **零项目管理负担**：不引入 Issue / Milestone / 审批状态机，不接管项目的 Git 提交、分支或推送规范。
-- **严格防递归套娃**：被调子代理默认禁用外呼 MCP 并受 `HARNESSCUE_DEPTH` 递归深度熔断保护，避免 A 调 B、B 再调 A 的循环调用。
+- **防递归**：被调子代理默认禁用外呼 MCP 并受 `HARNESSCUE_DEPTH` 递归深度熔断保护，避免 A 调 B、B 再调 A 的循环调用。
 - **安全与资源边界**：内置跨事件流式敏感凭据脱敏、只读目录隔离预检、跨宿主 SQLite 会话租约、可选非侵入式 Git Worktree 隔离（只隔离目录并回报差异，绝不代为提交）、可选 Codex `app-server` 常驻无痕复用与空闲卡死检测（`idle_timeout_sec`）、Windows 进程树终止及写冲突保护，以及 stdio 帧长/并发/输出字节预算。
+
+## 使用边界
+
+- 只在本地受信任环境中运行。防递归和只读模式依赖宿主、CLI 与配置配合，属于协作式约束，不能隔离恶意代码。
+- 正则脱敏是 `best-effort` 防线，可能遗漏凭据。不要把密钥写进提示词、会话键或日志。
+- 实验性 Codex `app-server` 的无痕仅指原生线程历史。HarnessCue 仍在本机 SQLite 保存任务结果、活动摘要和会话映射。
+- 同一服务的重叠目录写入自动串行。清理工作树前建议使用 `dry_run: true` 预览。遇到残余进程告警，请按[使用指南](docs/guide/user-guide.md)核实后再解除风险锁。
 
 ## 支持的 Harness
 

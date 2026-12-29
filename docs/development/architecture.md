@@ -16,7 +16,7 @@
 - **外部依赖**：尽量保持极简，仅保留解析各 Harness 本机配置文件所需的轻量依赖（如 `smol-toml` 与 `yaml`），MCP 协议层保持零外部框架依赖。
 - **传输协议**：使用标准 `stdio` 传输（兼容 MCP `2025-03-26` 与 `2024-11-05`，支持 `notifications/cancelled` 请求取消），由宿主客户端直接拉起并管理生命周期。支持 MCP Apps 的宿主可加载内嵌看板。
 
-## 规划源码布局
+## 源码布局
 
 ```text
 src/
@@ -52,6 +52,10 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 - 异步任务（`harness_start` / `harness_status` / `harness_cancel`）与跨轮会话映射（`session_key → nativeSessionId`）落盘至本机轻量 SQLite（默认位于用户数据目录或 `HARNESSCUE_DATA_DIR`）。
 - 进程优雅退出或收到取消信号时，统一终止活动子进程树并将未完成任务标记为已中断，避免 Windows 下残留孤儿进程。
 
+默认 `inplace` 写任务以规范化的 `effective_cwd` 判定目录重叠。相同目录或父子目录在同一 Runner 内排队串行，调度器可跳过等待项运行其他目录的任务。准入和转为 `running` 时都在 SQLite `BEGIN IMMEDIATE` 事务内检查其他宿主的运行中写任务，冲突即拒绝。只读任务不占写目录，同仓独立 Worktree 可并行。
+
+`--risks` 和未确认的 `--unlock`、`--unlock-all` 只读打开任务库，不触发启动恢复。带 `--confirm` 时在同一短事务核对关联任务和工作树的终态及宿主存活情况，仅对已结束且宿主已退出的记录清除风险标记。这些操作只在本地 CLI 提供。
+
 ### 4. 可选非侵入式 Worktree
 
 默认 `inplace` 路径不调用 Git。仅 `harness_run` 和写模式的 `harness_start` 可以指定 `isolation: "worktree"`，且不能传 `session_key`。
@@ -60,7 +64,7 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 2. **取得并发槽位后**先向 SQLite 的 `worktrees` 登记任务、实例、目录和基线，再通过 `git worktree add --detach` 创建独立检出。目录不包含主仓未提交的变化。目录探测、适配器预检和模型执行使用映射后的子路径。排队取消不创建目录，模型进程未启动的准备失败会尝试回收。
 3. **任务结束时**在独立检出内读取 `git status --porcelain=v1 -z` 和 `git diff --numstat -z HEAD`，对完整路径脱敏后再格式化并裁剪统计。任务和工作树终态在同一短事务提交，共用失败重试和退避补写。Git 进程采用非交互环境，禁用可选锁和仓库钩子。默认使用内存管道。Windows 拒绝建立管道时，仅允许在已核实位于仓库外的私有目录中重定向输出。异步命令支持取消、超时和整树终止。
 4. **跨宿主互斥**使用 `tasks.effective_cwd` 登记实际写入目录。写入准入与清理占位各自使用 `BEGIN IMMEDIATE`，检查目录双向包含后再写入。清理期间持有 `removing` 登记，不跨 Git 命令持有数据库事务。整树退出未确认时，持久化风险会阻断所有共享宿主的重叠写入及清理。
-5. **管理与恢复**通过 `harness_worktrees` 执行 `list`、`remove`、`prune`。逐条核对外置根、原目录身份、Git 工作树列表、锁和管理目录反向指针，只移除指定登记。批量操作按游标分批并在每次占位前检查请求取消。失效宿主遗留的非终态工作树保留已有摘要，标记为需人工核实，不自动删除。详见[使用指南](../guide/user-guide.md)。
+5. **管理与恢复**通过 `harness_worktrees` 执行 `list`、`remove`、`prune`。逐条核对外置根、原目录身份、Git 工作树列表、锁和管理目录反向指针，只移除指定登记。`prune` 必须指定 `repo_root` 或 `all_repos: true`。`dry_run` 只预览。实际移除前重新读取 Git 状态和 HEAD。存在未提交改动、未跟踪文件或 HEAD 偏移时，默认拒绝单删、批量跳过，只有明确的 `force: true` 才允许丢弃成果。批量操作按游标分批并在每次占位前检查请求取消。失效宿主遗留的非终态工作树保留已有摘要，标记为需人工核实，不自动删除。详见[使用指南](../guide/user-guide.md)。
 
 管理器只负责独立检出、状态读取和显式清理。**不执行 `git commit`、`git merge`、`git rebase` 或 `git push`，不切换主仓分支，不写主仓索引和工作区文件。** Git 的工作树登记元数据由 Git 自身维护。独立检出共享 Git 对象库和引用，不提供操作系统级安全边界。
 
@@ -72,7 +76,7 @@ Runner 为每个任务维护总计时器与空闲计时器。总计时从出队�
 
 ### 6. Codex 常驻传输
 
-`HARNESSCUE_CODEX_TRANSPORT` 默认使用 `exec`，仅 Codex 可选 `app-server`。协议见 [Codex App Server](https://developers.openai.com/codex/app-server/)。每个 Runner 管理自己的进程池，生命周期随宿主结束。
+`HARNESSCUE_CODEX_TRANSPORT` 默认使用 `exec`，仅 Codex 可选实验性 `app-server`。协议见 [Codex App Server](https://developers.openai.com/codex/app-server/)。每个 Runner 管理自己的进程池，生命周期随宿主结束。
 
 1. **准入与复核**。每轮由 `codex.ts` 读取本机、项目、平台及缓存云策略，在离线探针中调用 `config/read`，逐项禁用 MCP 并核对配置指纹和实际模型档位。常驻传输只接受完成探针后生成的启动参数。启动或复用前以及提交提示词前再次复核配置。两种传输共享禁用特性、沙箱、审批和深度限制。
 2. **进程隔离**。`runner/codex-pool.ts` 比较二进制文件身份、工作目录、模式、配置与覆盖参数指纹和子进程环境指纹。单个实例独占执行一轮。容量为 4，优先回收最久未用的空闲实例，全部忙时等待可用槽位。空闲 10 分钟或累计创建 64 个线程后回收实例。Worktree 任务在差异汇总前释放进程和临时目录。

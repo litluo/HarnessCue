@@ -1,8 +1,10 @@
+import pkg from '../../package.json' with {type:'json'}
 import type {Harness,HarnessId} from './agents.ts'
 import type {ActivityEvent} from './activity.ts'
 import type {TokenUsage} from './runs.ts'
 
-export const appVersion='0.1.0'
+export const appVersion:string=pkg.version
+export const maxWaitMs=150000
 export type Mode='text'|'read'|'write'
 export type TaskState='queued'|'running'|'succeeded'|'failed'|'cancelled'|'interrupted'
 
@@ -32,7 +34,18 @@ export interface WorktreeSummary {
   error?:string
 }
 export type ManagedWorktree=WorktreeSummary & {task_id:string;cleanup_incomplete?:boolean}
-export type WorktreeResult={worktrees:ManagedWorktree[];removed?:number;skipped?:number;pending_updates?:number;truncated?:boolean}
+export interface WorktreeResult {
+  worktrees:ManagedWorktree[]
+  dry_run?:boolean
+  would_remove?:string[]
+  would_remove_count?:number
+  skipped_dirty?:string[]
+  skipped_dirty_count?:number
+  removed?:number
+  skipped?:number
+  pending_updates?:number
+  truncated?:boolean
+}
 export type Start=Request & {isolation?:Isolation} & ({mode?:'write';cwd:string}|{mode:'read'|'text'})
 export interface Task {
   task_id:string
@@ -88,7 +101,7 @@ export interface Inputs {
   harness_list:{refresh?:boolean;harness?:HarnessId}
   harness_ask:Request & {mode?:'text'|'read'}
   harness_run:Request & {cwd:string;isolation?:Isolation}
-  harness_worktrees:{action:'list'|'remove'|'prune';worktree_id?:string;repo_root?:string}
+  harness_worktrees:{action:'list'|'remove'|'prune';worktree_id?:string;repo_root?:string;dry_run?:boolean;force?:boolean;all_repos?:boolean}
   harness_start:Start
   harness_status:{task_id?:string;task_ids?:string[];wait_ms?:number;include_activity?:boolean;limit?:number}
   harness_cancel:{task_id:string}

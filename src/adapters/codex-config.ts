@@ -1,3 +1,4 @@
+import {appVersion} from '../contracts/tools.ts'
 import {createHash} from 'node:crypto'
 import {lstat,readdir,realpath,stat} from 'node:fs/promises'
 import {homedir} from 'node:os'
@@ -319,7 +320,7 @@ async function enabledMcpServers(probe:CallProbe,cwd:string,home:string,override
     await probe([...disable([...blocked,...proxyFeatures]),'-c',mcpBase,...overrides,'-c',logFlag(logDir),
       '-c','chatgpt_base_url='+offlineProxy,'app-server'],cwd,{
       env:offlineEnv,
-      initial:{jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'harnesscue',version:'0.1'}}},
+      initial:{jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'harnesscue',version:appVersion}}},
       onLine(line,send){
         const message:unknown=JSON.parse(line)
         if(!plainObject(message) || (message.jsonrpc!==undefined && message.jsonrpc!=='2.0') || Object.hasOwn(message,'error'))

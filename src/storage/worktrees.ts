@@ -110,6 +110,16 @@ export class Worktrees {
         '任务 '+row.task_id+' 未确认进程树清理完成，已阻止重叠目录写入，请人工核实残余进程。'
     }
   }
+  writerConflict(cwd:string,taskId?:string){
+    const rows=this.db.prepare("SELECT id,owner,effective_cwd FROM tasks WHERE status='running' AND effective_cwd IS NOT NULL")
+    let local=false
+    for(const row of rows.iterate()){
+      if(row.id===taskId || !overlaps(cwd,String(row.effective_cwd))) continue
+      if(row.owner!==this.owner) throw new DomainError('其他宿主正在写入重叠目录，请等待完成或改用 isolation: worktree 并行。')
+      local=true
+    }
+    return local
+  }
   recordIdentity(row:TreeRecord,identity:string){
     const result=this.db.prepare(`UPDATE worktrees SET summary_json=json_set(summary_json,'$.identity',?),updated_at=?
       WHERE worktree_id=? AND task_id=? AND owner=? AND status='creating'`)
@@ -151,7 +161,7 @@ export class Worktrees {
     }
     Object.assign(row,{summary,state:summary.status,unsafe,identity})
   }
-  claim(row:TreeRecord,preparationFailed=false){
+  claim(row:TreeRecord,preparationFailed=false,preview=false){
     const claimed=immediate(this.db,()=>{
       const current=this.get(row.summary.worktree_id)
       if(!current || current.owner!==row.owner || current.state!==row.state ||
@@ -171,15 +181,22 @@ export class Worktrees {
       }
       const blocked=this.writeBlockReason(path,preparationFailed?current.task_id:undefined)
       if(blocked) throw new DomainError(blocked)
+      if(preview) return true
       this.db.prepare("UPDATE worktrees SET status='removing',owner=?,updated_at=? WHERE worktree_id=?")
         .run(this.owner,Date.now(),current.summary.worktree_id)
       Object.assign(row,current)
       return true
     })
-    if(!claimed) return false
+    if(preview || !claimed) return claimed
     row.owner=this.owner
     row.state='removing'
     return true
+  }
+  restoreClaim(row:TreeRecord,prior:TreeRecord){
+    const result=this.db.prepare("UPDATE worktrees SET status=?,owner=?,updated_at=? WHERE worktree_id=? AND owner=? AND status='removing'")
+      .run(prior.state,prior.owner,Date.now(),row.summary.worktree_id,this.owner)
+    if(!result.changes) throw new DomainError('工作树登记已变更，请刷新后重试。')
+    Object.assign(row,prior)
   }
   // Called inside the task's terminal transaction. Always reload the registered identity
   // so a rolled back attempt can be retried without reusing a mutated in-memory record.

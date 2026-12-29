@@ -99,7 +99,7 @@ export const claude:HarnessAdapter={
   },
   async probeCatalog(query,workspace,base){
     const catalog=base??{...emptyCatalog(),models:['sonnet','opus','haiku','fable'],cliEfforts:claudeEfforts(await query(['--help']).catch(()=>''))}
-    return workspace?(await workspaceCatalog(catalog,workspace)).catalog:{...catalog,defaultReasoning:{levels:catalog.cliEfforts,defaultLevel:null}}
+    return (await workspaceCatalog(catalog,workspace)).catalog
   },
   async resolveSessionIdentity({workspace,catalog,model,effort}){
     const current=await workspaceCatalog(catalog??emptyCatalog(),workspace,{model})

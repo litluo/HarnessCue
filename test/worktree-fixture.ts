@@ -49,4 +49,4 @@ export async function fixture(t:TestContext,large=false){
 export function manage(r:Runner,args:Inputs['harness_worktrees']){
   return r.worktrees(args)
 }
-export const remove=(r:Runner,id:string)=>manage(r,{action:'remove',worktree_id:id})
+export const remove=(r:Runner,id:string)=>manage(r,{action:'remove',force:true,worktree_id:id})

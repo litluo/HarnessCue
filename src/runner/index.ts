@@ -11,6 +11,7 @@ import {bounded,sanitizeActivityText} from '../adapters/redaction.ts'
 import {harnessInventory} from '../harnesses/index.ts'
 import {isEffortId,isModelId} from '../harnesses/models.ts'
 import type {HarnessId} from '../contracts/agents.ts'
+import {maxWaitMs} from '../contracts/tools.ts'
 import type {Task,Start,Inputs,SessionFilter,WorktreeResult} from '../contracts/tools.ts'
 import {Storage} from '../storage/index.ts'
 import {codexTransport,concurrency,delegation,idleTimeout,queuedLimit,queuedPromptBytes} from './environment.ts'
@@ -31,6 +32,9 @@ type Job={
   done:Promise<Task>
   finish:(task:Task)=>void
 }
+const writePath=(job:Job)=>job.plan?.summary.worktree_path??job.task.cwd
+const overlaps=(a:string,b:string)=>containsPath(a,b)||containsPath(b,a)
+
 export function directory(path:string){
   try{
     if(path.trim() && statSync(path).isDirectory()) return realpathSync.native(path)
@@ -67,7 +71,7 @@ export class Runner {
   }
   private writeBlockReason(cwd:string,taskId?:string){
     for(const [blocked,reason] of this.blockedWrites){
-      if(containsPath(blocked,cwd) || containsPath(cwd,blocked)) return reason
+      if(overlaps(blocked,cwd)) return reason
     }
     return this.db.worktrees.writeBlockReason(cwd,taskId)
   }
@@ -94,8 +98,10 @@ export class Runner {
     if(effort && !capabilities.supportsEffort) throw new DomainError(harness+' 当前入口不支持显式 effort。')
     if(mode==='write' && !capabilities.supportsWrite) throw new DomainError(capabilities.sessionNote)
     const lock=session_key && (appServer || !input.ephemeral) && capabilities.supportsSessionResume?JSON.stringify([harness,cwd,session_key]):undefined
-    if(this.running>=this.max || (lock && this.locks.has(lock))){
-      const queued=[...this.jobs.values()].filter(job=>job.task.status==='queued')
+    const queued=[...this.jobs.values()].filter(job=>job.task.status==='queued')
+    const waiting=mode==='write' && !isolated && (this.db.worktrees.writerConflict(cwd) ||
+      queued.some(job=>job.task.mode==='write' && overlaps(writePath(job),cwd)))
+    if(waiting || this.running>=this.max || (lock && this.locks.has(lock))){
       if(queued.length>=this.maxQueued) throw new DomainError('等待队列任务数已达上限。')
       const bytes=queued.reduce((sum,job)=>sum+Buffer.byteLength(job.input.prompt),Buffer.byteLength(input.prompt))
       if(bytes>queuedPromptBytes) throw new DomainError('等待队列 prompt 总量超过 4 MiB。')
@@ -124,16 +130,27 @@ export class Runner {
   }
   private pump(){
     if(this.shutdownSignal.aborted) return
+    const waiting:string[]=[]
     for(const job of this.jobs.values()){
       if(this.running>=this.max) break
-      if(job.task.status!=='queued' || (job.lock && this.locks.has(job.lock))) continue
-      const blocked=job.task.mode==='write' && this.writeBlockReason(job.plan?.summary.worktree_path??job.task.cwd)
-      if(blocked){
-        job.task.status='failed'
-        job.task.error=blocked
-        this.complete(job)
-        continue
-      }
+      if(job.task.status!=='queued') continue
+      const locked=job.lock && this.locks.has(job.lock)
+      if(job.task.mode==='write'){
+        const path=writePath(job)
+        try{
+          this.checkWrite(path)
+          // Reserve earlier waiters' scopes too, so sibling writes cannot starve their parent.
+          if(locked || waiting.some(earlier=>overlaps(earlier,path)) || this.db.worktrees.writerConflict(path)){
+            waiting.push(path)
+            continue
+          }
+        }catch(error){
+          job.task.status='failed'
+          job.task.error=error instanceof DomainError?error.message:'无法确认写目录占用状态。'
+          this.complete(job)
+          continue
+        }
+      }else if(locked) continue
       if(job.lock) this.locks.add(job.lock)
       this.running++
       void this.run(job)
@@ -258,6 +275,7 @@ export class Runner {
       this.retryTimer=undefined
       this.flushRisks()
       this.flushTasks()
+      this.pump()
       this.db.flushLeases()
       this.db.worktrees.flushRemovals()
       const pending=this.pendingRisks.size>0 || this.unsaved.size>0 || this.db.hasPendingReleases || this.db.worktrees.hasPendingRemovals
@@ -302,6 +320,7 @@ export class Runner {
     if(job.task.status==='queued'){
       job.task.status=cause==='interrupted'?'interrupted':'cancelled'
       this.complete(job)
+      this.pump()
     }
     return job.done
   }
@@ -313,8 +332,11 @@ export class Runner {
     void pending.then(done,done)
     return pending
   }
-  private async manage({action,repo_root,worktree_id}:Inputs['harness_worktrees'],signal:AbortSignal):Promise<WorktreeResult>{
+  private async manage({action,repo_root,worktree_id,dry_run,force,all_repos}:Inputs['harness_worktrees'],signal:AbortSignal):Promise<WorktreeResult>{
     signal.throwIfAborted()
+    if(action==='prune' && repo_root===undefined && all_repos!==true)
+      throw new DomainError('prune 必须指定 repo_root，跨仓清理须显式传入 all_repos: true。')
+    const options={dry_run,force}
     const repo=repo_root===undefined?undefined:directory(repo_root)
     const store=this.db.worktrees
     const blocked=(path:string)=>this.writeBlockReason(path)
@@ -322,7 +344,10 @@ export class Runner {
       const row=worktree_id && store.get(worktree_id)
       if(!row || (repo && row.summary.repo_root!==repo)) throw new DomainError('找不到对应的托管工作树。')
       const existed=row.state!=='removed'
-      const saved=await removeWorktree(store,row,blocked,signal)
+      const saved=await removeWorktree(store,row,blocked,signal,options)
+      if(dry_run) return {worktrees:[managed(row)],dry_run:true,removed:0,
+        would_remove:existed && saved!=='dirty'?[worktree_id!]:[],skipped_dirty:saved==='dirty'?[worktree_id!]:[]}
+      if(saved==='dirty') throw new DomainError('工作树含未保存改动、HEAD 已偏移或无法确认干净状态，请先保存成果。人工确认放弃后才可传 force: true。')
       if(!saved) this.scheduleFlush()
       return {worktrees:[managed(row)],removed:existed?1:0,pending_updates:saved?undefined:1}
     }
@@ -331,13 +356,26 @@ export class Runner {
       return {worktrees:rows.slice(0,100).map(managed),truncated:rows.length>100}
     }
     if(action!=='prune' || worktree_id!==undefined) throw new DomainError('无效的工作树清理参数。')
-    let removed=0,skipped=0,pending=0
+    let removed=0,skipped=0,pending=0,dirty=0,planned=0
+    const skipped_dirty:string[]=[],would_remove:string[]=[]
     for(const batch of store.batches(repo)) for(const row of batch){
       signal.throwIfAborted()
       if(row.busy || row.unsafe || row.summary.status==='active' || blocked(row.summary.worktree_path)){skipped++;continue}
       try{
         // Once claimed, complete this item even if the caller cancels the batch.
-        if(!await removeWorktree(store,row,blocked,this.shutdownSignal)){
+        const result=await removeWorktree(store,row,blocked,this.shutdownSignal,options)
+        if(result==='dirty'){
+          skipped++
+          dirty++
+          if(skipped_dirty.length<100) skipped_dirty.push(row.summary.worktree_id)
+          continue
+        }
+        if(dry_run){
+          planned++
+          if(would_remove.length<100) would_remove.push(row.summary.worktree_id)
+          continue
+        }
+        if(!result){
           pending++
           this.scheduleFlush()
         }
@@ -345,7 +383,8 @@ export class Runner {
       }catch{skipped++}
     }
     signal.throwIfAborted()
-    return {worktrees:[],removed,skipped,pending_updates:pending||undefined}
+    return {worktrees:[],removed,skipped,pending_updates:pending||undefined,skipped_dirty,skipped_dirty_count:dirty,
+      ...(dry_run?{dry_run,would_remove,would_remove_count:planned}:{}),truncated:dirty>100 || planned>100}
   }
   resetSessions(filter:SessionFilter){return this.db.reset(filter)}
   async cancel(id:string){
@@ -375,7 +414,7 @@ export class Runner {
       const events=this.events
       await new Promise<void>((resolve,reject)=>{
         const end=(id:string)=>{if(pending.some(row=>row.id===id)) finish()}
-        const timer=setTimeout(finish,Math.min(wait_ms,30000))
+        const timer=setTimeout(finish,Math.min(wait_ms,maxWaitMs))
         // Local jobs publish completion. Only foreign owners need bounded SQLite checks.
         const poll=remote.length?setInterval(()=>{
           try{

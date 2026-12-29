@@ -57,6 +57,7 @@ export async function monitorCleanup(runner:Runner,task_id:string,id:string){
       if(msg.params.name==='harness_worktrees'){
         assert.equal(msg.params.arguments.action,'remove')
         assert.equal(msg.params.arguments.worktree_id,id)
+        assert.equal(msg.params.arguments.force,true)
       }
       void request('tools/call',msg.params).then(result=>send({id:msg.id,result}))
     }

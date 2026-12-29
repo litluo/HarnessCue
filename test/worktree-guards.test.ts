@@ -30,7 +30,7 @@ test('writer reservations and remove claims exclude each other across hosts, inc
     const running=b.start(write(repo)),queued=b.start(write(sub))
     assert.equal(b.db.task(queued.task_id)?.status,'queued')
     await assert.rejects(remove(a,id),/重叠/)
-    assert.equal((await manage(a,{action:'prune'})).removed,0)
+    assert.equal((await manage(a,{action:'prune',all_repos:true,force:true})).removed,0)
     await b.cancel(queued.task_id)
     await running.done
     for(const cwd of [trees,path,sub]){
@@ -45,7 +45,7 @@ test('writer reservations and remove claims exclude each other across hosts, inc
       assert.throws(()=>b.db.save(task('conflict',cwd)),/清理/)
     }
     await assert.rejects(remove(b,id),/使用|清理/)
-    assert.equal((await manage(b,{action:'prune'})).removed,0)
+    assert.equal((await manage(b,{action:'prune',all_repos:true,force:true})).removed,0)
     assert.equal((await deletion).removed,1)
     assert.equal(b.db.worktrees.get(id)?.state,'removed')
   }finally{sql.close();await a.close();await b.close()}
@@ -97,7 +97,7 @@ test('abandoned creating, active and removing records quarantine writes and pres
       await assert.rejects(remove(r,state),/残余写进程/)
       assert.ok(existsSync(row.summary.worktree_path))
     }
-    assert.equal((await manage(r,{action:'prune'})).removed,0)
+    assert.equal((await manage(r,{action:'prune',all_repos:true,force:true})).removed,0)
     assert.deepEqual(r.db.task('active')?.worktree?.changed_files,['kept.txt'])
     assert.match(r.db.worktrees.get('active')!.summary.diff_stat,/kept/)
     sql.exec("UPDATE worktrees SET summary_json=json_remove(summary_json,'$.cleanup_incomplete') WHERE task_id='active'")
@@ -149,7 +149,7 @@ test('single and bulk cleanup never prune unrelated missing registrations or for
     assert.equal((await remove(r,missing.worktree_id)).removed,1)
     assert.match(await run('worktree','list','--porcelain'),/external-unmanaged/)
     const normal=(await r.start(input).done).worktree!
-    assert.equal((await manage(r,{action:'prune',repo_root:repo})).removed,1)
+    assert.equal((await manage(r,{action:'prune',force:true,repo_root:repo})).removed,1)
     assert.ok(!existsSync(normal.worktree_path))
     assert.ok(existsSync(relocated))
     const registered=await run('worktree','list','--porcelain')
@@ -168,7 +168,7 @@ test('MCP cancellation completes the first claimed removal but never claims the 
     const rpc=createProtocol(r)
     await rpc({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'t',version:'1'}}})
     await rpc({jsonrpc:'2.0',method:'notifications/initialized'})
-    const pending=rpc({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'harness_worktrees',arguments:{action:'prune'}}})
+    const pending=rpc({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'harness_worktrees',arguments:{action:'prune',all_repos:true,force:true}}})
     assert.equal(r.db.worktrees.list().filter(row=>row.state==='removing').length,1)
     await rpc({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:2}})
     assert.equal(await pending,undefined)
@@ -315,7 +315,7 @@ test('verified Git deletion retries only SQLite via '+strategy,async t=>{
       if(args[1].status==='removed' && ++attempts<=(strategy==='retry'?1:3)) throw new Error('SQLite busy')
       update(...args)
     })
-    const result=strategy==='close'?await manage(a,{action:'prune'}):await remove(a,id)
+    const result=strategy==='close'?await manage(a,{action:'prune',all_repos:true,force:true}):await remove(a,id)
     assert.equal(result.removed,1)
     assert.ok(!existsSync(path))
     assert.equal(attempts,strategy==='retry'?2:3)

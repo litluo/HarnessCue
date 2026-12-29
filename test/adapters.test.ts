@@ -1,3 +1,4 @@
+import {appVersion} from '../src/contracts/tools.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
@@ -99,6 +100,7 @@ test('Codex offline config/read disables effective MCP and rechecks it',async t=
     async probe(flags,cwd,io){
       calls++
       assert.equal(cwd,workspace)
+      assert.equal(JSON.parse(JSON.stringify(io.initial)).params.clientInfo.version,appVersion)
       assert.ok(flags.includes('app-server') && io.env?.HTTPS_PROXY?.includes('127.0.0.1'))
       const sent:unknown[]=[]
       io.onLine('{"id":1,"result":{}}',x=>sent.push(x))

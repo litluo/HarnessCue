@@ -2,20 +2,28 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
-## Unreleased
+## 0.2.0-rc.1（2026-12-29）
+
+- 工作树清理支持 `dry_run` 预览。默认保护未保存改动和 HEAD 偏移，确认放弃后才可传 `force: true`。批量清理需指定仓库或显式选择 `all_repos: true`。
+- 默认原地写入在同一宿主按重叠目录串行，跨宿主拒绝并发写冲突。新增本地 `--risks`、`--unlock`、`--unlock-all` 维护命令，解除风险锁需人工核实并传 `--confirm`。
+- 全局 Claude 目录读取用户级模型配置。`harness_status.wait_ms` 上限提高到 150 秒。版本统一取自 `package.json`。
+- 安全边界适用于本地受信任环境。防递归与只读是协作式约束，正则脱敏为 `best-effort` 防线。实验性 Codex `app-server` 的原生无痕线程不影响 HarnessCue 本地任务库持久化。
 
 - 完成 Phase 2C（空闲卡死检测与 Codex 可选常驻 `app-server` 无痕复用）：
   - `harness_ask`、`harness_run`、`harness_start` 新增可选参数 `idle_timeout_sec`（支持环境变量 `HARNESSCUE_IDLE_TIMEOUT_SEC` 默认值及显式 `0` 覆盖），输出/有效进度通知自动续时，并与主动取消、总超时严格锁定首个终止原因。
-  - 新增 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=app-server`，默认保持 `exec`）：每轮完整执行离线配置探针、MCP 禁用与配置指纹复核，按严格隔离签名池化复用（最多 4 实例、LRU 与 10 分钟空闲回收、64 线程回收、Worktree 结束即释句柄），强制 `thread/start(ephemeral: true)` 内存无痕多轮续接且不写入 `~/.codex/sessions/`，并实现跨消息延迟 phase 确认脱敏、进度续时解耦、审批请求隔离拒绝、全路径进程树清理风险持久化与中断兜底；自动化测试扩充至 137 项。
+  - 新增 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=app-server`，默认保持 `exec`）：每轮完整执行离线配置探针、MCP 禁用与配置指纹复核，按严格隔离签名池化复用（最多 4 实例、LRU 与 10 分钟空闲回收、64 线程回收、Worktree 结束即释句柄），强制 `thread/start(ephemeral: true)` 内存无痕多轮续接且不写入 `~/.codex/sessions/`，并实现跨消息延迟 phase 确认脱敏、进度续时解耦、审批请求隔离拒绝、全路径进程树清理风险持久化与中断兜底。
 - 完成 Phase 2B（可选非侵入式 Git Worktree 隔离）：
   - `harness_run` 与 `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），在外置临时根目录（支持 `HARNESSCUE_WORKTREE_ROOT`）基于当前 `HEAD` 创建 detached worktree，支持子目录映射、并行隔离且绝不代为执行 `commit` / `merge` / `rebase` / `push` 或修改主仓分支与索引。
   - 新增 `harness_worktrees` 工具（`list` / `remove` / `prune`），配合 SQLite `worktrees` 表（兼容旧库无损升级）实现跨宿主写入与清理双向互斥、持久化风险保护、精确目标清理（不触碰仓库级未托管工作树）、取消信号传播、终态原子事务及后台补写；使用 `git diff --numstat -z` 先脱敏完整路径再格式化裁剪差异摘要。
-  - 看板详情同步展示 Worktree 路径、基线提交、变更文件与差异统计并提供二次确认清理按钮；自动化测试扩充至 108 项。
+  - 看板详情同步展示 Worktree 路径、基线提交、变更文件与差异统计并提供二次确认清理按钮。
 - 完成 Phase 2A（内置实时状态看板、一键接入配置与轻量收口）：
   - 扩展 MCP 协议层支持 SEP-1865 能力协商、`resources/list` 与 `resources/read`，提供单文件自包含 HTML 监控看板 `ui://harnesscue/monitor.html`（支持 Antigravity `aux_pane` / `global` 入口、亮/暗宿主主题跟随、任务监控/模型目录/会话管理三视图，无独立 Web 端口）。
   - 新增模型入口工具 `harness_open_monitor` 与仅对支持 MCP Apps 宿主可见的私有快照工具 `harness_app_snapshot`；统一对外展示脱敏与响应字节预算，原有 7 个工具保持纯文本兼容响应。
   - 新增 `harnesscue --print-config [antigravity|codex|claude|dsh|copilot|all] [--json]` 配置生成与[详细使用指南](docs/guide/user-guide.md)。
-  - 收口显式不支持 `effort` 拒绝校验（含 Copilot 动态探测校验）与 MCP batch 超限 `-32003` 区分错误码；自动化测试扩充至 77 项。
+  - 收口显式不支持 `effort` 拒绝校验（含 Copilot 动态探测校验）与 MCP batch 超限 `-32003` 区分错误码。
+
+## 0.1.0
+
 - 完成 Phase 1（`v0.1` 核心 MVP）：
   - 抽离并独立实现 5 家 Harness 适配器（Codex、Claude Code、DeepSeek Harness、Antigravity、GitHub Copilot CLI）、跨平台入口探测与模型/思考强度目录解析。
   - 实现零外部框架依赖的 `stdio` MCP 服务（兼容 `2025-03-26` 与 `2024-11-05` 生命周期、帧长/在途并发/输出字节预算、取消抑制与背压安全停机）及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。

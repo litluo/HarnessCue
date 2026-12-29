@@ -51,8 +51,8 @@ function cancel(task_id:string){
   confirmAction('取消任务 '+task_id+'？已写入的文件将保留。',()=>void refresh('harness_cancel',{task_id}))
 }
 function removeTree(worktree_id:string){
-  confirmAction('清理 '+worktree_id+'？该 Worktree 内的修改和未跟踪文件将永久删除，请先保存需要的内容。',
-    ()=>void refresh('harness_worktrees',{action:'remove',worktree_id}))
+  confirmAction('清理 '+worktree_id+'？将永久丢弃此 Worktree 内的未保存改动、未跟踪文件和未保留的提交，请先保存需要的内容。',
+    ()=>void refresh('harness_worktrees',{action:'remove',worktree_id,force:true}))
 }
 function render(){
   for(const node of tabs) node.setAttribute('aria-pressed',String(node.dataset.tab===tab))
