@@ -6,7 +6,7 @@
 > 创建：2026-12-29
 > 更新：2026-12-29
 > 关联：[开发工作流](docs/development/workflow.md)、[文档维护规范](docs/development/documentation.md)
-> 工作状态：待审阅
+> 工作状态：已审阅
 
 本文件适用于在本仓库工作的 Agent。
 
