@@ -22,15 +22,26 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验打磨
+## Phase 2 · `v0.2` 日常体验与可观测性（按 `2A → 2B → 2C` 分段推进）
 
-- 实现可选非侵入式 `worktree` 隔离模式（含冲突提示、差异摘要返回与过期工作树清理）。
-- 补齐各主力 Harness（Antigravity、Codex、Claude Code、DSH、Copilot CLI）的一键 MCP 注册配置生成与使用指南（`docs/guide/`）。
-- 评估为 Codex 引入可选 `app-server` 持久连接模式，降低连续委派的冷启动开销。
-- 细化超时、卡死检测（stall detection）与 Token / 耗时汇总展示。
+### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
+
+- 扩展 MCP 协议层支持 `resources/list` 与 `resources/read`，提供符合 SEP-1865 规范的轻量单文件自包含 HTML 看板 `ui://harnesscue/monitor.html`（开发构建期使用 `esbuild` + `@modelcontextprotocol/ext-apps`，运行期零新增依赖、零独立端口）。
+- 仅向模型新增 1 个入口工具 `harness_open_monitor`（支持 Antigravity `aux_pane` 与 `global` 入口），看板内部的轮询刷新、取消任务、刷新扫描与重置会话通过 `visibility: ["app"]` 私有工具执行，不污染模型上下文；视图覆盖任务监控、5 家 Harness/模型目录与会话管理三块只读与轻量控制能力，不做聊天输入框。
+- 新增 `harnesscue --print-config <antigravity|codex|claude|dsh|copilot|all>` 一键配置生成与 `docs/guide/user-guide.md` 使用指南。
+- 顺手收口 Phase 1 遗留轻量 P2：不受支持的显式 `effort` 参数明确拒绝（P2-04）、区分 MCP batch 协议非法与容量超限错误码（P2-02）。
+
+### 阶段 `2B` · 可选非侵入式 Git Worktree 隔离
+
+- `harness_run` / `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），支持 `HARNESSCUE_WORKTREE_ROOT`。
+- `worktree` 模式在外置临时目录基于当前 `HEAD` 创建 detached worktree，结束后仅回报 `worktree_path`、`changed_files`、`diff_stat` 摘要，绝不代为 `commit` / `merge` / `push`，并提供轻量清理入口及看板摘要展示。
+
+### 阶段 `2C` · Codex `app-server` 常驻无痕复用与卡死检测
+
+- 评估并实现 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=exec | app-server`），支持内存级无痕多轮复用并保持同等防递归隔离。
+- 新增空闲卡死检测（`idle_timeout_sec`），与总超时 `timeout_sec` 互补。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 
 - 按实际使用反馈决定是否增加可选 `Streamable HTTP` 传输。
-- 评估接入 SEP-1865 MCP Apps 轻量状态视图（在宿主客户端内查看并行后台任务与可用模型目录，不另建重型独立 Web 前端）。
 - 完善跨平台（Windows / macOS / Linux）验证与 `npx` / npm 包发布流程。

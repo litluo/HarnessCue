@@ -4,7 +4,7 @@ import {extractUsage} from '../adapters/usage.ts'
 import type {ActivityInput} from '../adapters/redaction.ts'
 import type {CallProbe,PreparedCall,InvocationResult} from '../adapters/types.ts'
 import type {Task,Request,Session} from '../contracts/tools.ts'
-import type {Harness} from '../contracts/agents.ts'
+import {reasoningOptions,type Harness} from '../contracts/agents.ts'
 import type {Lease} from '../storage/sessions.ts'
 import {activityObject} from '../adapters/activity.ts'
 import {record} from '../harnesses/models.ts'
@@ -34,6 +34,15 @@ function rejectedBeforeTurn(result:InvocationResult){
   return failed
 }
 
+export function validateEffort(catalog:Harness,model:string|null,effort:string|null){
+  if(!effort) return
+  const selected=model??catalog.configuredModel
+  const explicit=selected && Object.hasOwn(catalog.reasoning,selected)?catalog.reasoning[selected]:undefined
+  const levels=(explicit??reasoningOptions(catalog,model)).levels
+  if(!catalog.capabilities.supportsEffort || catalog.id==='copilot' && !catalog.copilotEffortFlag || !levels.includes(effort))
+    throw new DomainError(catalog.id+' 的模型 '+(model??catalog.configuredModel??'默认模型')+' 不支持显式 effort='+effort+'。请检查 harness_list 或省略 effort。')
+}
+
 export type Turn={
   lease?:Lease
   next?:Session|null
@@ -59,26 +68,33 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
   const ephemeral=input.ephemeral??!input.session_key
   const key=turn.lease?.key
   const model=input.model??null,effort=input.effort??null
+  if(effort && (!adapter.capabilities.supportsEffort || !catalog.capabilities.supportsEffort))
+    throw new DomainError(harness+' 当前入口不支持显式 effort。')
   const options={model,effort,ephemeral,catalog}
   const build=mode==='write'?adapter.buildWriteCall:mode==='read'?adapter.buildWorkspaceReadCall:adapter.buildTextCall
-  const base=build(options)
   const env=childEnvironment()
   const preparedEnv=adapter.prepareEnvironment?await adapter.prepareEnvironment(env):env
   const probe:CallProbe=async(flags,cwd,interaction)=>{
     await runProbeProcess(path,flags,15000,process.platform,{...preparedEnv,...interaction.env},cwd,signal,interaction)
   }
-  const scratchDir=adapter.prepareCallNeedsTempDir || base.scratch
-    ? await scratch(workspace,base.scratch && key?JSON.stringify(key):undefined):undefined
+  const scratchDir=adapter.prepareCallNeedsTempDir || mode==='text'
+    ? await scratch(workspace,mode==='text' && key?JSON.stringify(key):undefined):undefined
   const tempDir=scratchDir?.dir
   try{
-    const call:PreparedCall=await adapter.prepareCall?.({...options,mode,workspace,tempDir,probe})??base
+    // Do not build provisional flags from a stale default before native config resolution.
+    const call:PreparedCall=await adapter.prepareCall?.({...options,mode,workspace,tempDir,probe})??build(options)
     const cwd=call.scratch?tempDir:workspace
     if(!cwd) throw new DomainError('缺少隔离调用目录。')
     const childEnv={...preparedEnv,...call.env}
     if(mode!=='write') adapter.preflightRead?.(workspace,cwd,childEnv)
-    const identity=call.sessionIdentity??(key && adapter.resolveSessionIdentity
+    const identity=call.sessionIdentity??((key || effort) && adapter.resolveSessionIdentity
       ?await adapter.resolveSessionIdentity({...options,workspace:cwd})
       :{model:model??catalog.configuredModel,effort})
+    // Claude and Antigravity validate the live provider and model in their resolvers.
+    if(harness!=='claude' && harness!=='antigravity')
+      validateEffort(catalog,identity.model??model,effort)
+    task.model=identity.model??model??catalog.configuredModel
+    task.effort=identity.effort??effort??reasoningOptions(catalog,model).defaultLevel
     const binding={mode,requestedModel:model,requestedEffort:effort,...identity}
     const previous=first?turn.lease?.previous:undefined
     const resume=identity.model!==null && previous && previous.mode===mode &&

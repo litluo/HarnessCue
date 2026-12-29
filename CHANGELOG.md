@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- 完成 Phase 2A（内置实时状态看板、一键接入配置与轻量收口）：
+  - 扩展 MCP 协议层支持 SEP-1865 能力协商、`resources/list` 与 `resources/read`，提供单文件自包含 HTML 监控看板 `ui://harnesscue/monitor.html`（支持 Antigravity `aux_pane` / `global` 入口、亮/暗宿主主题跟随、任务监控/模型目录/会话管理三视图，无独立 Web 端口）。
+  - 新增模型入口工具 `harness_open_monitor` 与仅对支持 MCP Apps 宿主可见的私有快照工具 `harness_app_snapshot`；统一对外展示脱敏与响应字节预算，原有 7 个工具保持纯文本兼容响应。
+  - 新增 `harnesscue --print-config [antigravity|codex|claude|dsh|copilot|all] [--json]` 配置生成与[详细使用指南](docs/guide/user-guide.md)。
+  - 收口显式不支持 `effort` 拒绝校验（含 Copilot 动态探测校验）与 MCP batch 超限 `-32003` 区分错误码；自动化测试扩充至 77 项。
 - 完成 Phase 1（`v0.1` 核心 MVP）：
   - 抽离并独立实现 5 家 Harness 适配器（Codex、Claude Code、DeepSeek Harness、Antigravity、GitHub Copilot CLI）、跨平台入口探测与模型/思考强度目录解析。
   - 实现零外部框架依赖的 `stdio` MCP 服务（兼容 `2025-03-26` 与 `2024-11-05` 生命周期、帧长/在途并发/输出字节预算、取消抑制与背压安全停机）及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。

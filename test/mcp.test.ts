@@ -43,8 +43,14 @@ test('protocol versions, invalid requests, strict tool schemas',async()=>{
   }finally{await r.close()}
 })
 
-test('stdio real CLI: all seven tools, pure JSON lines and synchronous cancellation',{timeout:20000},async t=>{
+test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous cancellation',{timeout:20000},async t=>{
   const {root,cwd}=setup(t)
+  // Keep the full monitor scan offline on developer machines.
+  for(const name of ['CODEX','DSH','ANTIGRAVITY','COPILOT']){
+    const key='HARNESSCUE_ENTRY_'+name,old=process.env[key]
+    process.env[key]=root+'/missing-'+name
+    t.after(()=>{if(old===undefined) delete process.env[key];else process.env[key]=old})
+  }
   let id=0
   const pending=new Map<number|null,(reply:any)=>void>()
   const server=host(root,line=>{
@@ -74,11 +80,17 @@ test('stdio real CLI: all seven tools, pure JSON lines and synchronous cancellat
     const parseError=new Promise<any>(resolve=>pending.set(null,resolve))
     server.send('{bad')
     assert.equal((await parseError).error.code,-32700)
-    assert.equal((await request('initialize',init('2025-03-26'))).result.serverInfo.name,'HarnessCue')
+    assert.equal((await request('initialize',{...init('2025-03-26'),capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}})).result.serverInfo.name,'HarnessCue')
     server.send('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     assert.deepEqual((await request('ping')).result,{})
+    const overflow=new Promise<any>(resolve=>pending.set(null,resolve))
+    server.send(JSON.stringify(Array.from({length:33},(_,id)=>({jsonrpc:'2.0',method:'ping',id}))))
+    assert.equal((await overflow).error.code,-32003)
+    const [{uri}]=(await request('resources/list')).result.resources
+    assert.equal(uri,'ui://harnesscue/monitor.html')
+    assert.match((await request('resources/read',{uri})).result.contents[0].text,/HarnessCue Monitor/)
     const listed=(await request('tools/list')).result.tools
-    assert.equal(listed.length,7)
+    assert.equal(listed.length,9)
     assert.ok(listed.every((tool:any)=>tool.annotations && tool.inputSchema.additionalProperties===false))
     const invalid=await request('tools/call',{name:'harness_status',arguments:{wait_ms:30001}})
     assert.equal(invalid.error.code,-32602)
@@ -88,6 +100,12 @@ test('stdio real CLI: all seven tools, pure JSON lines and synchronous cancellat
     const ask=await call('ask',{...input,session_key:'demo'})
     assert.ok(JSON.parse(ask.reply).args.includes('Read,Glob,Grep'))
     assert.equal((await call('run',input)).status,'succeeded')
+    const opened=(await request('tools/call',{name:'harness_open_monitor',arguments:{}})).result
+    assert.equal(opened.structuredContent.tab,'tasks')
+    assert.equal(opened.structuredContent.harnesses.length,5)
+    const snapshot=await call('app_snapshot',{task_id:ask.task_id})
+    assert.equal(snapshot.detail.task_id,ask.task_id)
+    assert.equal(snapshot.sessions.length,1)
     assert.equal((await call('sessions',{action:'list'})).sessions.length,1)
     assert.equal((await call('sessions',{action:'reset',session_key:'demo'})).reset,1)
     const {task_id}=await call('start',{...input,prompt:'slow'})

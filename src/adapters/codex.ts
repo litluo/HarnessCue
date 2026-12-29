@@ -263,6 +263,10 @@ export const codex:HarnessAdapter={
     const resumeFlags=options.ephemeral?undefined:(sessionId:string)=>resumedFlags(flags,sessionId)
     const identity=sessionIdentity(options,[...identityLayers,...all.filter(layer=>layer.kind==='managed'),
       ...cached.filter(layer=>layer.kind==='managed')],nativeProfile??profile,merged)
+    const catalog=options.catalog
+    if(catalog && options.effort && identity.model && Object.hasOwn(catalog.reasoning,identity.model) &&
+      !catalog.reasoning[identity.model].levels.includes(options.effort))
+      throw new DomainError('Codex 实际模型 '+identity.model+' 不支持显式 effort='+options.effort+'。')
     return {...call,flags:resumeSession && resumeFlags?resumeFlags(resumeSession):flags,sessionIdentity:identity,resumeFlags}
   },
   prepareEnvironment:codexProxyEnv,

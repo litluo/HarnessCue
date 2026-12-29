@@ -14,7 +14,7 @@ const desktopPath=/(?:^|[\\/])(?:Antigravity\.app(?:[\\/]|$)|(?:Antigravity(?:\.
 const desktopNote='检测到 Antigravity Desktop App / 内部桥接入口（无独立无头 CLI）；请安装官方 agy CLI（%LOCALAPPDATA%\\agy\\bin\\agy.exe）或手动指定 agy 路径。'
 const readOnlySettings=JSON.stringify({permissions:{deny:['write_file(*)','command(*)','read_file(*)','read_url(*)','execute_url(*)','mcp(*)']}})
 const minimumVersion=[1,5,18] as const
-const nativeSettings=()=>jsonFile(join(homedir(),'.gemini','antigravity-cli'),'settings.json')
+export const antigravitySettings={read:()=>jsonFile(join(homedir(),'.gemini','antigravity-cli'),'settings.json')}
 const versionText=String.raw`\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?(?:\+[\w.-]+)?`
 const parseStandardVersion=versionParser([
   new RegExp(String.raw`^(?:agy|Antigravity)(?:\s+CLI)?(?:\s+version)?[\s:]+v?(${versionText})$`,'i'),
@@ -43,15 +43,18 @@ function args(model:string|null,effort:string|null,catalog?:Catalog){
   const options=selected && catalog && Object.hasOwn(catalog.reasoning,selected)?catalog.reasoning[selected]:undefined
   const selectedEffort=effort && (options?options.levels.includes(effort):
     !antigravityEffortVariant(selected) && (!catalog || catalog.cliEfforts.includes(effort)))?effort:null
+  if(effort && !selectedEffort) throw new DomainError('Antigravity 所选模型不支持显式 effort='+effort+'。')
   return modelArguments({harness:id,model,effort:selectedEffort},undefined,options)
 }
 async function liveSelection(model:string|null,effort:string|null,catalog?:Catalog){
-  const configured=await nativeSettings()
+  const configured=await antigravitySettings.read()
   const selected=model??(isModelId(configured.model)?configured.model:null)
   const options=selected && catalog && Object.hasOwn(catalog.reasoning,selected)?catalog.reasoning[selected]:undefined
   const variant=options?.levels.length?null:antigravityEffortVariant(selected)
   const levels=options?.levels??catalog?.cliEfforts
   const supportedEffort=(value:unknown)=>isEffortId(value) && (!levels || levels.includes(value))?value:null
+  if(effort && (variant || !supportedEffort(effort)))
+    throw new DomainError('Antigravity 当前模型不支持显式 effort='+effort+'。')
   const appliedEffort=variant?null:supportedEffort(effort)??(selected?supportedEffort(configured.effort):null)
   const sessionModel=options?.levels.length && appliedEffort===null?null:selected
   return {
@@ -198,7 +201,7 @@ export const antigravity:HarnessAdapter={
   },
   async probeCatalog(query,_workspace,base){
     if(base) return base
-    const [help,models,{model,effort}]=await Promise.all([query(['--help']).catch(()=>null),query(['models'],15000).catch(()=>''),nativeSettings()])
+    const [help,models,{model,effort}]=await Promise.all([query(['--help']).catch(()=>null),query(['models'],15000).catch(()=>''),antigravitySettings.read()])
     return modelsCatalog(models,cliLevels(help),isModelId(model)?model:null,effort)
   },
   async resolveSessionIdentity({model,effort,catalog}){

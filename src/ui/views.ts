@@ -1,0 +1,136 @@
+import {harnessNames} from '../contracts/agents.ts'
+import type {MonitorSession,Snapshot,Task} from '../contracts/tools.ts'
+
+const labels:Record<string,string>={queued:'排队中',running:'运行中',succeeded:'已完成',failed:'失败',
+  interrupted:'已中断',cancelled:'已取消',ready:'就绪',missing:'未发现',unverified:'未验证'}
+const modeNames={write:'写入',read:'只读',text:'纯文本'}
+export const active=(task:Task)=>task.status==='queued'||task.status==='running'
+function el<K extends keyof HTMLElementTagNameMap>(tag:K,cls='',text?:string){
+  const node=document.createElement(tag)
+  node.className=cls
+  if(text!==undefined) node.textContent=text
+  return node
+}
+function row(...nodes:HTMLElement[]){
+  const line=el('div','row')
+  line.append(...nodes)
+  return line
+}
+function button(label:string,action:()=>void,cls=''){
+  const node=el('button',cls,label)
+  node.onclick=action
+  return node
+}
+function badge(state:string){return el('span','badge '+state,labels[state]??state)}
+const model=(item:Task|MonitorSession)=>[item.model??'默认模型',item.effort].filter(Boolean).join(' · ')
+function duration(ms:number){
+  const seconds=Math.max(0,ms)/1000
+  return seconds<60?seconds.toFixed(1)+' 秒':Math.floor(seconds/60)+' 分 '+Math.floor(seconds%60)+' 秒'
+}
+function usage(task:Task){
+  const u=task.usage
+  if(!u) return 'Token 暂无'
+  const parts=[['输入',u.inputTokens],['缓存',u.cachedInputTokens],['输出',u.outputTokens],['合计',u.totalTokens]]
+  return 'Token '+parts.filter(([,n])=>n!==undefined).map(([label,n])=>label+' '+n?.toLocaleString()).join(' · ')
+}
+
+export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=>void){
+  const section=el('section')
+  const counts=el('div','stats')
+  const running=data.tasks.filter(active).length
+  const done=data.tasks.filter(t=>t.status==='succeeded').length
+  const errors=data.tasks.filter(t=>['failed','interrupted'].includes(t.status)).length
+  for(const [name,n,cls] of [['近期',data.tasks.length,''],['活跃',running,'running'],['完成',done,'succeeded'],['异常',errors,'failed']] as const){
+    const item=el('div','stat')
+    item.append(el('span','meta',name),el('strong',cls,String(n)))
+    counts.append(item)
+  }
+  section.append(counts)
+  const split=el('div','split'),list=el('div','panel list')
+  const current=data.detail
+  const rows=current && !data.tasks.some(t=>t.task_id===current.task_id)?[current,...data.tasks]:data.tasks
+  for(const task of rows){
+    const id=task.task_id
+    const item=button('',()=>select(id),'task')
+    item.dataset.id=id
+    item.setAttribute('aria-current',String(id===current?.task_id))
+    item.append(row(el('strong','',harnessNames[task.harness]),badge(task.status)),
+      el('span','sub',model(task)),el('span','meta',[id.slice(0,8),modeNames[task.effective_mode],duration(task.duration_ms)].join(' · ')),
+      el('span','meta',usage(task)))
+    list.append(item)
+  }
+  if(!rows.length) list.append(el('p','empty','暂无任务'))
+  const panel=el('article','panel')
+  split.append(list,panel)
+  section.append(split)
+  if(!current){
+    panel.append(el('p','empty',rows.length?'未找到所选任务，请重新选择。':'任务启动后，活动和结果会显示在这里。'))
+    return section
+  }
+  const title=row(el('h2','',harnessNames[current.harness]),badge(current.status))
+  if(active(current)) title.append(button('取消任务',()=>cancel(current.task_id),'danger'))
+  const mode=current.mode===current.effective_mode?modeNames[current.mode]:'只读 → 纯文本'
+  panel.append(title,el('p','sub',model(current)+' · '+mode),el('p','path',current.cwd),
+    el('p','meta',current.task_id),el('p','meta',new Date(current.created_at).toLocaleString()+' · '+duration(current.duration_ms)),
+    el('p','meta',usage(current)))
+  if(current.warning) panel.append(el('p','warning',current.warning))
+  if(current.error) panel.append(el('p','error',current.error))
+  if(current.truncated) panel.append(el('p','warning','内容已截断，仅展示部分活动或回复。'))
+  const timeline=el('div','timeline')
+  for(const event of current.activity??[]){
+    const node=el('div','event '+event.kind)
+    node.append(el('time','',new Date(event.at).toLocaleTimeString()),el('strong','',event.label))
+    if(event.detail) node.append(el('p','',event.detail))
+    timeline.append(node)
+  }
+  if(timeline.childElementCount) panel.append(el('h3','','近期活动与思考'),timeline)
+  else panel.append(el('p','sub',current.phase??'暂无活动记录'))
+  if(current.reply) panel.append(el('h3','','任务回复'),el('pre','',current.reply))
+  return section
+}
+
+export function harnesses(data:Snapshot,scan:()=>void){
+  const section=el('section')
+  const title=row(el('h2','','本机入口'),button('刷新扫描',scan))
+  title.classList.add('tools')
+  section.append(title)
+  for(const h of data.harnesses){
+    const card=el('details'),summary=el('summary')
+    card.dataset.id=h.id
+    summary.append(el('strong','',harnessNames[h.id]),badge(h.status),el('span','meta','  '+(h.version??'')+' · '+h.models.length+' 个模型'))
+    card.append(summary,el('p','path',h.path??'无可用入口'))
+    const cap=h.capabilities
+    for(const label of [cap.supportsWorkspaceRead?'目录只读':'只读降级为纯文本',cap.supportsWrite?'支持写入':'禁止写入',
+      cap.supportsSessionResume?'可续接':'不支持续接']) card.append(el('span','chip',label))
+    if(h.note) card.append(el('p','sub',h.note))
+    card.append(el('p','sub',cap.sessionNote))
+    if(h.configuredModel) card.append(el('p','sub','默认模型 · '+h.configuredModel))
+    for(const name of h.models){
+      const levels=h.reasoning[name]?.levels??h.cliEfforts
+      const line=row(el('code','',name),el('span','meta',cap.supportsEffort && levels.length?levels.join(' / '):'无可选强度'))
+      line.classList.add('model')
+      card.append(line)
+    }
+    if(h.truncated) card.append(el('p','meta','模型目录已截断'))
+    section.append(card)
+  }
+  return section
+}
+
+export function sessions(data:Snapshot,reset:(item?:MonitorSession)=>void){
+  const section=el('section')
+  const title=row(el('h2','','会话绑定'),button('全部重置',()=>reset(),'danger'))
+  title.classList.add('tools')
+  if(!data.sessions.length) section.append(el('p','empty','暂无绑定会话'))
+  else section.append(title)
+  for(const item of data.sessions){
+    const card=el('article','panel')
+    const clear=button(item.masked?'标识已脱敏':'重置会话',()=>reset(item))
+    clear.disabled=Boolean(item.masked)
+    card.append(row(el('h2','',item.session_key),clear),
+      el('p','sub',harnessNames[item.harness]+' · '+model(item)),el('p','path',item.cwd),
+      el('p','meta','更新于 '+new Date(item.updated_at).toLocaleString()))
+    section.append(card)
+  }
+  return section
+}

@@ -1,7 +1,10 @@
+import {monitorSummary} from './monitor.ts'
+import {sanitizeActivityText} from '../adapters/redaction.ts'
+import {monitorResource,readMonitor} from './resources.ts'
 import type {Runtime} from './tools.ts'
 import {DomainError} from '../adapters/utils.ts'
 import {appVersion} from '../contracts/tools.ts'
-import {tools,record,valid} from './schema.ts'
+import {tools,textTools,record,valid} from './schema.ts'
 import {executeTool} from './tools.ts'
 
 type Id=string|number
@@ -10,7 +13,14 @@ export function rpcError(id:Id|null,code:number,message:string){
   return {jsonrpc:'2.0',id,error:{code,message}}
 }
 
+export function batchError(message:unknown[]){
+  if(!message.length || message.some(item=>record(item) && item.method==='initialize'))
+    return rpcError(null,-32600,'Invalid Request')
+  if(message.length>32) return rpcError(null,-32003,'Batch size exceeds limit (32)')
+}
+
 export function createProtocol(runtime:Runtime){
+  let apps=false
   let state:'uninitialized'|'initializing'|'ready'|'closed'='uninitialized'
   const close=()=>{state='closed'}
   if(runtime.shutdownSignal.aborted) close()
@@ -19,8 +29,8 @@ export function createProtocol(runtime:Runtime){
   return async function handle(message:unknown){
     if(!Array.isArray(message)) return single(message)
     // 初始化必须单独发送，在派发任何同批写操作之前拒绝整个批次。
-    if(!message.length||message.length>32||message.some(item=>record(item)&&item.method==='initialize'))
-      return rpcError(null,-32600,'Invalid Request')
+    const error=batchError(message)
+    if(error) return error
     const replies=(await Promise.all(message.map(item=>single(item)))).filter(r=>r!==undefined)
     return replies.length?replies:undefined
   }
@@ -43,7 +53,7 @@ export function createProtocol(runtime:Runtime){
     const result=(result:unknown)=>({jsonrpc:'2.0',id,result})
     const invalid=()=>rpcError(id,-32602,'Invalid params')
     if(!record(params)) return invalid()
-    if((method==='tools/list'||method==='tools/call') && state!=='ready')
+    if(['tools/list','tools/call','resources/list','resources/read'].includes(method) && state!=='ready')
       return rpcError(id,-32002,'Server not initialized')
     switch(method){
       case 'initialize':
@@ -51,12 +61,23 @@ export function createProtocol(runtime:Runtime){
         if(typeof params.protocolVersion!=='string'||!params.protocolVersion.trim()||!record(params.capabilities)||
           !record(params.clientInfo)||typeof params.clientInfo.name!=='string'||!params.clientInfo.name.trim()||
           typeof params.clientInfo.version!=='string'||!params.clientInfo.version.trim()) return invalid()
+        const extensions=params.capabilities.extensions
+        const ui=record(extensions) && extensions['io.modelcontextprotocol/ui']
+        apps=record(ui) && Array.isArray(ui.mimeTypes) && ui.mimeTypes.includes(monitorResource.mimeType)
         state='initializing'
         return result({protocolVersion:params.protocolVersion==='2024-11-05'?'2024-11-05':'2025-03-26',
-          capabilities:{tools:{listChanged:false}},serverInfo:{name:'HarnessCue',version:appVersion}})
+          capabilities:{tools:{listChanged:false},resources:{listChanged:false}},serverInfo:{name:'HarnessCue',version:appVersion}})
       case 'ping':return result({})
-      case 'tools/list':return result({tools})
+      case 'resources/list':return result({resources:[monitorResource]})
+      case 'resources/read':
+        if(typeof params.uri!=='string') return invalid()
+        if(params.uri!==monitorResource.uri) return rpcError(id,-32002,'Resource not found')
+        try{return result(await readMonitor())}
+        catch{return rpcError(id,-32603,'Monitor HTML unavailable or invalid. Run pnpm build:ui.')}
+      case 'tools/list':return result({tools:apps?tools:textTools})
       case 'tools/call':{
+        if(!apps && params.name==='harness_app_snapshot')
+          return rpcError(id,-32602,'harness_app_snapshot requires MCP Apps UI capability')
         const tool=tools.find(t=>t.name===params.name)
         const args=params.arguments===undefined?{}:params.arguments
         if(!tool||!record(args)||!valid(tool.inputSchema,args)) return invalid()
@@ -67,13 +88,26 @@ export function createProtocol(runtime:Runtime){
         try{
           const signal=AbortSignal.any([runtime.shutdownSignal,controller.signal])
           if(signal.aborted) throw new DomainError('服务正在关闭。')
+          if(!apps && tool.name==='harness_open_monitor'){
+            const text=await monitorSummary(runtime,signal)
+            if(controller.signal.aborted) return
+            return result({content:[{type:'text',text}]})
+          }
           const value=await executeTool(runtime,tool.name,args,signal)
           if(controller.signal.aborted) return
           const failed=(tool.name==='harness_ask'||tool.name==='harness_run') && 'status' in value && value.status!=='succeeded'
-          return result({...(failed?{isError:true}:{}),content:[{type:'text',text:JSON.stringify(value)}]})
+          const structured=apps && (tool.name==='harness_open_monitor' || tool.name==='harness_app_snapshot')
+          const text=tool.name==='harness_open_monitor' && 'tasks' in value && 'sessions' in value
+            ?JSON.stringify({summary:'HarnessCue 看板已打开，近期任务 '+value.tasks.length+' 个，已绑定会话 '+value.sessions.length+' 个。'})
+            :JSON.stringify(value)
+          const reply=result({content:[{type:'text',text}],...(failed?{isError:true}:{}),
+            ...(structured?{structuredContent:value}:{})})
+          if(Buffer.byteLength(JSON.stringify(reply))>=1024*1024)
+            return result({isError:true,content:[{type:'text',text:JSON.stringify({truncated:true,error:'响应过大，请缩小查询范围。'})}]})
+          return reply
         }catch(e){
           if(controller.signal.aborted) return
-          const text=e instanceof DomainError?e.message:'操作失败，请检查本机服务状态。'
+          const text=e instanceof DomainError?sanitizeActivityText(e.message):'操作失败，请检查本机服务状态。'
           return result({isError:true,content:[{type:'text',text}]})
         }finally{
           pending.delete(controller)

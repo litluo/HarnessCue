@@ -73,6 +73,7 @@ export class Runner {
     const cwd=directory(input.cwd??(mode==='write'?'':process.cwd()))
     if(mode==='write') this.checkWrite(cwd)
     const capabilities=harnessAdapter(harness).capabilities
+    if(effort && !capabilities.supportsEffort) throw new DomainError(harness+' 当前入口不支持显式 effort。')
     if(mode==='write' && !capabilities.supportsWrite) throw new DomainError(capabilities.sessionNote)
     const lock=session_key && !input.ephemeral && capabilities.supportsSessionResume?JSON.stringify([harness,cwd,session_key]):undefined
     if(this.running>=this.max || (lock && this.locks.has(lock))){
@@ -88,7 +89,7 @@ export class Runner {
         throw new DomainError('待补写任务过多，请检查 SQLite。')
     }
     const task:Task={task_id:randomUUID(),status:'queued',created_at:Date.now(),duration_ms:0,
-      harness,mode,cwd,effective_mode:mode==='read' && !capabilities.supportsWorkspaceRead?'text':mode,activity:[]}
+      harness,mode,cwd,model,effort,effective_mode:mode==='read' && !capabilities.supportsWorkspaceRead?'text':mode,activity:[]}
     this.db.save(task)
     const controller=new AbortController()
     let finish!:Job['finish']

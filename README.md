@@ -1,6 +1,6 @@
 # HarnessCue
 
-> 当前状态：`0.1.0` 核心 MVP 已实现（`dev` 分支） · 开源协议：Apache-2.0
+> 当前状态：`0.1.0` + Phase 2A 实时看板与一键配置已完成（`dev` 分支） · 开源协议：Apache-2.0
 
 **HarnessCue** 是一款**极简、本地优先（Local-First）的多 Harness MCP 调度桥**。
 
@@ -28,10 +28,12 @@
 - **运行环境**：Node.js `>= 24.22.1`、pnpm `11`。
 
 ```sh
-pnpm install         # 安装极简依赖（仅 smol-toml、yaml 与开发期 TypeScript）
+pnpm install         # 安装依赖（运行期仅 smol-toml、yaml；构建期含 esbuild 与 ext-apps）
+pnpm build:ui        # 重新构建单文件 MCP Apps 看板 HTML
 pnpm doctor          # 诊断本机环境与 5 家 Harness 就绪状态（可加 --json）
 pnpm mcp             # 启动标准 stdio MCP 服务
-pnpm check           # TypeScript 严格类型检查
+node src/cli.ts --print-config all  # 输出 5 家客户端一键接入配置片段
+pnpm check           # 服务端与 UI 的 TypeScript 严格类型检查
 pnpm test            # 运行全部自动化与契约测试
 ```
 
@@ -50,4 +52,4 @@ pnpm test            # 运行全部自动化与契约测试
 
 ## 文档索引
 
-项目需求、架构设计与开发规范见[文档导航](docs/README.md)，变更记录见[更新日志](CHANGELOG.md)。
+项目需求、架构设计与开发规范见[文档导航](docs/README.md)，接入与操作细节见[使用指南](docs/guide/user-guide.md)，变更记录见[更新日志](CHANGELOG.md)。

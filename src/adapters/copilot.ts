@@ -10,6 +10,7 @@ const id='copilot'
 const fallbackModels=['fusion','claude-sonnet-5.5','gpt-6.1-sol','gpt-6.1-terra']
 function args(model:string|null,effort:string|null,catalog?:Catalog){
   const flag=isEffortId(effort) && catalog?.cliEfforts.includes(effort)?catalog.copilotEffortFlag:undefined
+  if(effort && !flag) throw new DomainError('Copilot 当前入口不支持显式 effort='+effort+'。')
   return modelArguments({harness:id,model,effort},flag)
 }
 const flags=['--silent','--no-custom-instructions','--no-auto-update','--disable-builtin-mcps']

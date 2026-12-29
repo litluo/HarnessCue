@@ -64,13 +64,19 @@ export class Storage {
     const snapshot=JSON.stringify(safe)
     // Keep status reads bounded even when a batch references many multi-MiB replies.
     const preview=Buffer.byteLength(snapshot)>statusBudget
-      ?JSON.stringify({...safe,truncated:true,reply:safe.reply?.slice(0,16384),activity:undefined,error:safe.error?.slice(0,1024)})
+      ?JSON.stringify({...safe,truncated:true,reply:safe.reply?.slice(0,16384),activity:safe.activity?.slice(-8),error:safe.error?.slice(0,1024)})
       :null
     const result=this.db.prepare(`INSERT INTO tasks(id,owner,status,snapshot,preview) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       status=excluded.status,snapshot=excluded.snapshot,preview=excluded.preview
       WHERE tasks.owner=excluded.owner AND tasks.status IN ('queued','running')`)
       .run(task.task_id,this.owner,task.status,snapshot,preview)
     if(!result.changes) throw new Error('任务归属或终态已变更。')
+  }
+  monitorCounts(){
+    return this.db.prepare(`SELECT
+      (SELECT count(*) FROM tasks WHERE status='running') AS running,
+      (SELECT count(*) FROM tasks WHERE status='queued') AS queued,
+      (SELECT count(*) FROM sessions WHERE snapshot!='null') AS sessions`).get()!
   }
   statuses(ids?:string[],limit=20){
     const filter=ids?.length?'WHERE id IN (SELECT value FROM json_each(?))':''
@@ -118,11 +124,11 @@ export class Storage {
     const {session_key,harness,cwd}=session
     this.finishLease(this.acquire({session_key,harness,cwd}),session)
   }
-  sessions(filter:SessionFilter={}):Session[]{
+  sessions(filter:SessionFilter={},limit=-1):Session[]{
     this.flushLeases()
     const {where,values}=matching(filter)
-    return this.db.prepare('SELECT snapshot FROM sessions '+where+" AND snapshot!='null' ORDER BY rowid DESC")
-      .all(...values).map(row=>JSON.parse(String(row.snapshot)))
+    return this.db.prepare('SELECT snapshot FROM sessions '+where+" AND snapshot!='null' ORDER BY rowid DESC LIMIT ?")
+      .all(...values,limit).map(row=>JSON.parse(String(row.snapshot)))
   }
   reset(filter:SessionFilter){
     this.flushLeases()

@@ -23,6 +23,8 @@ export interface Task {
   cwd:string
   mode:Mode
   effective_mode:Mode
+  model?:string|null
+  effort?:string|null
   status:TaskState
   created_at:number
   started_at?:number
@@ -48,7 +50,20 @@ export type Session=Required<SessionFilter> & {
   requestedEffort:string|null
   updated_at:number
 }
+export const monitorUri='ui://harnesscue/monitor.html'
+export type MonitorTab='tasks'|'harnesses'|'sessions'
+export type MonitorHarness=Pick<Harness,'id'|'status'|'path'|'version'|'capabilities'|'models'|'reasoning'|'cliEfforts'|'configuredModel'|'defaultReasoning'> & {note?:string;truncated?:boolean}
+export type MonitorSession=Pick<Session,'harness'|'session_key'|'cwd'|'model'|'effort'|'updated_at'> & {masked?:boolean}
+export interface Snapshot {
+  tasks:Task[]
+  detail?:Task
+  harnesses:MonitorHarness[]
+  sessions:MonitorSession[]
+  truncated:boolean
+}
 export interface Inputs {
+  harness_open_monitor:{tab?:MonitorTab;task_id?:string}
+  harness_app_snapshot:{refresh_harnesses?:boolean;task_id?:string;limit?:number}
   harness_list:{refresh?:boolean;harness?:HarnessId}
   harness_ask:Request & {mode?:'text'|'read'}
   harness_run:Request & {cwd:string}
@@ -58,11 +73,13 @@ export interface Inputs {
   harness_sessions:SessionFilter & {action:'list'|'reset'}
 }
 export interface Outputs {
-  harness_list:{harnesses:Harness[]}
+  harness_open_monitor:Snapshot & {tab:MonitorTab;task_id?:string}
+  harness_app_snapshot:Snapshot
+  harness_list:{harnesses:(Harness|MonitorHarness)[];truncated?:boolean}
   harness_ask:Task
   harness_run:Task
   harness_start:Pick<Task,'task_id'>
   harness_status:{tasks:Task[]}
   harness_cancel:Task
-  harness_sessions:{sessions:Session[]}|{reset:number}
+  harness_sessions:{sessions:MonitorSession[];truncated?:boolean}|{reset:number}
 }

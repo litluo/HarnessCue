@@ -151,3 +151,31 @@ test('one cancelled subscriber cannot interrupt another probe, last cancellation
   assert.equal(starts[0].aborted,true)
   await scan.drain()
 })
+
+test('Codex validates effective config/read model, not the union or the cached default',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'hc-codex-level-'))
+  const home=join(root,'home'),workspace=join(root,'repo')
+  mkdirSync(home)
+  mkdirSync(workspace)
+  const old=process.env.CODEX_HOME
+  process.env.CODEX_HOME=home
+  t.after(()=>{
+    if(old===undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME=old
+    rmSync(root,{recursive:true,force:true})
+  })
+  t.mock.method(codexPlatformPolicy,'read',async()=>({systemDirectory:root}))
+  const reasoning={fast:{levels:['low'],defaultLevel:null},deep:{levels:['high'],defaultLevel:null}}
+  const prepare=(configuredModel:string,model:string)=>harnessAdapter('codex').prepareCall!({
+    ...opts,effort:'high',mode:'read',workspace,tempDir:mkdtempSync(join(root,'temp-')),
+    catalog:{models:['fast','deep'],configuredModel,reasoning,cliEfforts:['low','high']},
+    async probe(_flags,_cwd,io){
+      io.onLine('{"id":1,"result":{}}',()=>{})
+      io.onLine(JSON.stringify({id:2,result:{config:{model,mcp_servers:{}},layers:[]}}),()=>{})
+    }
+  })
+  await assert.rejects(prepare('deep','fast'),/effort/)
+  const call=await prepare('fast','deep')
+  assert.equal(call.sessionIdentity?.model,'deep')
+  assert.ok(call.flags.includes('model_reasoning_effort=high'))
+})

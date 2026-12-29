@@ -104,14 +104,17 @@ export const claude:HarnessAdapter={
   async resolveSessionIdentity({workspace,catalog,model,effort}){
     const current=await workspaceCatalog(catalog??emptyCatalog(),workspace,{model})
     const selected=model??current.catalog.configuredModel
+    const reasoning=model===null?current.catalog.defaultReasoning:current.catalog.reasoning[model]
+    const levels=reasoning?.levels??[]
+    if(effort && (!levels.includes(effort) || current.provider==='unknown' ||
+        current.providerDefaultEffort || (current.environmentEffort && current.environmentEffort!==effort)))
+      throw new DomainError('Claude Code 当前提供方、模型或配置不支持显式 effort='+effort+'。')
     if(selected===null || !current.catalog.cliEfforts.length || current.provider==='unknown' ||
       current.unconfirmedModels.has(selected)) return {model:null,effort:null}
     const {baseModel,baseDeployment,deployed}=current.resolveModel(selected)
     if(dynamicModelAlias.test(baseModel) || dynamicModelAlias.test(baseDeployment)) return {model:null,effort:null}
     if(current.modelsWithoutEffort.has(selected)) return {model:deployed,effort:null}
     if(current.providerDefaultEffort) return {model:null,effort:null}
-    const reasoning=model===null?current.catalog.defaultReasoning:current.catalog.reasoning[model]
-    const levels=reasoning?.levels??[]
     const applied=clampedEffort(current.environmentEffort??effort??reasoning?.defaultLevel,levels,current.effortOrder)
     if(levels.length && applied===null) return {model:null,effort:null}
     return {model:deployed,effort:applied}

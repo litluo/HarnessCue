@@ -148,6 +148,40 @@ test('reset fences live session writes and shutdown interrupts queued and runnin
   db.close()
 })
 
+for(const [flag,effort,accepted] of [
+  ['--effort','medium',true],
+  ['--reasoning-effort','high',true],
+  ['--effort','max',false],
+  [null,'low',false]
+] as const) test('Copilot '+(flag??'without effort flag')+' '+(accepted?'accepts ':'rejects ')+effort,async t=>{
+  const {root,cwd}=setup(t)
+  const help=flag?'  '+flag+' <level>  (choices: low, medium, high)':'  --silent'
+  for(const [key,value] of [['HARNESSCUE_ENTRY_COPILOT',process.env.HARNESSCUE_ENTRY_CLAUDE!],['FIXTURE_COPILOT',help]]){
+    const old=process.env[key]
+    process.env[key]=value
+    t.after(()=>{if(old===undefined) delete process.env[key];else process.env[key]=old})
+  }
+  const r=new Runner()
+  try{
+    const task=await r.start({harness:'copilot',mode:'text',prompt:'review',cwd,effort}).done
+    const [entry]=await r.list({harness:'copilot'})
+    assert.equal(entry.capabilities.supportsEffort,Boolean(flag))
+    assert.equal(entry.capabilities.supportsWrite,false)
+    assert.equal(entry.copilotEffortFlag,flag??undefined)
+    assert.deepEqual(entry.cliEfforts,flag?['low','medium','high']:[])
+    if(accepted){
+      assert.equal(task.status,'succeeded',task.error)
+      const {args}=JSON.parse(task.reply!)
+      assert.deepEqual(args.slice(-2),[flag,effort])
+      assert.ok(args.includes('--disable-builtin-mcps') && args.includes('--deny-tool=*'))
+    }else{
+      assert.equal(task.status,'failed')
+      assert.match(task.error!,/effort/)
+      assert.ok(!existsSync(join(root,'invocations')))
+    }
+  }finally{await r.close()}
+})
+
 test('unsupported workspace reads use isolated text, depth exhaustion creates no task',async t=>{
   const {cwd}=setup(t)
   const previous=process.env.HARNESSCUE_ENTRY_COPILOT

@@ -8,6 +8,11 @@ if(!args.length) await stdio().catch(error=>{
   console.error('stdio transport stopped',error.code??error.message)
   process.exitCode=1
 })
+else if(args[0]==='--print-config'){
+  const {printConfig}=await import('./config/snippets.ts')
+  try{console.log(printConfig(args.slice(1)))}
+  catch(error){console.error((error as Error).message);process.exitCode=2}
+}
 else if(args.includes('--version')) console.log(appVersion)
 else if(args.includes('--doctor')){
   const harnesses=await scanHarnesses()
@@ -18,6 +23,6 @@ else if(args.includes('--doctor')){
     for(const h of harnesses) console.log(h.id,h.status,h.version??'',h.path??'',h.preferenceError??h.candidates.find(c=>c.path===h.path)?.note??'')
   }
 }else{
-  console.log('HarnessCue '+appVersion+'\n  harnesscue  启动 stdio MCP 服务\n  --doctor [--json]  探测本机入口\n  --version  版本\n  --help  帮助')
+  console.log('HarnessCue '+appVersion+'\n  harnesscue  启动 stdio MCP 服务\n  --doctor [--json]  探测本机入口\n  --print-config [antigravity|codex|claude|dsh|copilot|all] [--json]  输出注册模板\n  --version  版本\n  --help  帮助')
   if(!args.includes('--help')) process.exitCode=1
 }

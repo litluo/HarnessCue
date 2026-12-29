@@ -1,7 +1,7 @@
 import {once} from 'node:events'
 import type {Readable,Writable} from 'node:stream'
 import {Runner} from '../runner/index.ts'
-import {createProtocol,rpcError} from './protocol.ts'
+import {batchError,createProtocol,rpcError} from './protocol.ts'
 import {record} from './schema.ts'
 
 export const frameLimit=2*1024*1024
@@ -85,7 +85,8 @@ export async function serve(input:Readable,output:Writable,runner:Runner,signal?
       try{message=JSON.parse(line)}
       catch{void send(rpcError(null,-32700,'Parse error'));continue}
       const items=Array.isArray(message)?message:[message]
-      if(items.length>32){void send(rpcError(null,-32600,'Invalid Request'));continue}
+      const error=Array.isArray(message) && batchError(message)
+      if(error){void send(error);continue}
       const slots=items.filter(item=>!record(item)||item.id!==undefined).length
       if(!slots){void send(await handle(message));continue}
       if(count+slots>requestLimit){void send(overload(message));continue}

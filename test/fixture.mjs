@@ -15,7 +15,7 @@ const watchParent=()=>{
 }
 const args=process.argv.slice(2)
 if(args.includes('--version')) console.log(process.env.FIXTURE_COPILOT?'Copilot CLI 1.2.3':'Claude Code 1.2.3')
-else if(args.includes('--help')) console.log('  --effort <level>  low, medium, high')
+else if(args.includes('--help')) console.log(process.env.FIXTURE_COPILOT || '  --effort <level>  low, medium, high')
 else {
   let prompt=''
   for await(const chunk of process.stdin) prompt+=chunk

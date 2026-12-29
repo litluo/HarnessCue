@@ -1,0 +1,92 @@
+# HarnessCue 使用指南
+
+> 类型：使用指南
+> 状态：草案
+> 维护人：litluo
+> 创建：2026-12-29
+> 更新：2026-12-29
+> 关联：[文档导航](../README.md)、[产品概览与边界](../requirements/overview.md)、[阶段规划](../development/roadmap.md)
+> 工作状态：待审阅
+
+HarnessCue 由本机客户端通过 stdio 拉起。可以从一个客户端委派另一个已登录的 CLI 做审阅或开发，并在支持 MCP Apps 的宿主里查看进度。服务不监听网络端口。
+
+## 首次使用
+
+准备 Node.js 24.22.1 或更新版本、pnpm 11.5.0，以及至少一个已安装并完成登录的目标 Harness。在仓库根目录执行以下命令。已安装依赖的工作区可跳过第一行。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build:ui
+node src/cli.ts --doctor
+node src/cli.ts --print-config all
+```
+
+`--doctor --json` 会列出版本、候选入口、未通过验证的原因和模型目录。`ready` 表示入口通过探测，模型访问权限还需由提供方确认。优先用 `harness_ask` 做一次小范围验证。
+
+```json
+{"harness":"claude","mode":"text","prompt":"只回复 OK","timeout_sec":60}
+```
+
+把这组参数交给注册后的 MCP 工具。直接运行 `node src/cli.ts` 会等待逐行 JSON-RPC 请求，终端没有聊天提示符。
+
+## 生成并注册配置
+
+运行 `node src/cli.ts --print-config <目标>`。省略目标等同于 `all`。加 `--json` 返回按目标分组的对象，包含说明、文件名到文件内容的映射和可选命令。生成器使用当前 Node 可执行文件和仓库入口的绝对路径，只打印模板，不改动客户端。移动仓库或切换 Node 安装目录后重新生成。先备份已有配置，合并同名节点时保留其他服务。
+
+| 目标 | 接入步骤 |
+| --- | --- |
+| `antigravity` | 新建独立的 `harnesscue/` 插件目录，把生成的 `plugin.json` 和 `mcp_config.json` 分别保存到目录根部。在上级目录运行 `agy plugin validate ./harnesscue`，检查通过后运行 `agy plugin install ./harnesscue`，并在客户端确认已启用。参见 [Antigravity 插件文档](https://antigravity.google/docs/build-plugins/)。 |
+| `codex` | 将 `[mcp_servers.harnesscue]` 表合入 `$CODEX_HOME/config.toml`，默认路径为 `~/.codex/config.toml`。已有同名表时更新原表。参见 [Codex MCP 配置](https://developers.openai.com/codex/mcp/)。 |
+| `claude` | 执行输出中的 `claude mcp add` 用户级注册命令，或把服务合并到项目根目录的 `.mcp.json`。用 `claude mcp list` 检查。参见 [Claude Code MCP 文档](https://code.claude.com/docs/en/mcp)。 |
+| `dsh` | 确认实际使用的 profile 可加载兼容版本的 [DSH MCP 客户端](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)。将 YAML 插入项合入相应的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`，例如 `~/.dsh/profiles/desktop/cordis.patch.yml`。已通过设置注册同名服务时不要重复插入。不同版本的配置入口可能不同，参见 [DSH 配置讨论](https://github.com/deepseek-ai/deepseek-harness/discussions/2815)。 |
+| `copilot` | 将 `mcpServers.harnesscue` 合入 `~/.copilot/mcp-config.json`，按需收窄 `tools` 授权。参见 [Copilot CLI 配置目录](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference)。 |
+
+重新加载宿主或重启会话后检查工具列表。插件可能给工具名添加前缀。请只在受信任的本机环境中注册，并在允许写入前核对目录和宿主授权。
+
+## 任务与工具
+
+| 模型可见工具 | 使用方式 |
+| --- | --- |
+| `harness_list` | 用 `{}` 获取五家入口，或传入 `harness` 和 `refresh: true` 强制重扫指定入口。 |
+| `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。缺少只读能力时降级为隔离纯文本，检查 `effective_mode`。 |
+| `harness_run` | 在指定 `cwd` 同步执行写任务。直接操作工作目录，不代为管理 Git 分支、提交或推送。 |
+| `harness_start` | 异步返回 `task_id`。默认 `write`，必须指定有效目录。审阅任务应显式传 `mode: "read"`。 |
+| `harness_status` | 传 `task_id` 或 `task_ids` 查询状态。可设 `include_activity: true` 查看近期活动，`wait_ms` 最多 30000。 |
+| `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
+| `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
+| `harness_open_monitor` | 用 `{}` 打开看板，或传入 `tab` 与 `task_id` 定位视图。 |
+
+目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
+
+同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
+
+## 看板
+
+在支持 MCP Apps 的宿主调用 `harness_open_monitor`。支持对应扩展入口的 Antigravity 也可从辅助面板或全局入口打开。看板使用内嵌资源 `ui://harnesscue/monitor.html`，通过仅应用可见的 `harness_app_snapshot` 获取数据。
+
+- **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
+- **Harness 与模型** 展开入口查看路径、版本、模型和思考强度。安装或升级 CLI 后点「刷新扫描」。
+- **会话管理** 可确认重置单条或全部绑定。全部重置包括快照中因容量限制未展示的绑定。标识已脱敏的条目不能直接按显示值重置。
+
+快照受字节预算限制，出现截断提示时可按任务 ID 单独查询。活动只展示 CLI 提供的近期信息。未声明 MCP Apps 能力的客户端调用 `harness_open_monitor` 会得到运行中和排队任务数、已就绪入口和会话数的文本摘要，无法调用私有快照工具。
+
+## 环境变量
+
+将变量设置在启动 HarnessCue 的宿主环境中。修改后重新启动服务。
+
+| 变量 | 用途与默认值 |
+| --- | --- |
+| `HARNESSCUE_ENTRY_<ID>` | 指定入口绝对路径，例如 `HARNESSCUE_ENTRY_CODEX`、`HARNESSCUE_ENTRY_ANTIGRAVITY`。 |
+| `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
+| `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
+| `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |
+| `HARNESSCUE_DEPTH`、`HARNESSCUE_MAX_DEPTH` | 默认深度 0、最大深度 1。子进程自动递增深度，达到上限拒绝再次委派。 |
+| `HARNESSCUE_APP_HTML` | 开发时覆盖看板路径。只使用可信的非空 UTF-8 普通文件，文件及祖先目录均不能是符号链接或 junction，大小严格小于 10 MiB。下一次读取资源时生效。 |
+
+## 排障
+
+- 入口为 `missing` 或 `unverified` 时，检查宿主的 PATH、启动脚本、执行权限和诊断原因。若出现 `EPERM`，确认宿主允许创建子进程和管道。
+- 看板空白时，重新运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
+- 出现 `cleanup_incomplete` 时，检查残余进程和工作目录。该服务会阻止存在风险的目录及其父子目录继续写入。确认清理后再重启服务。
+- 任务归属其他服务时，从原宿主取消。数据库关闭或宿主异常退出后，遗留任务可能显示为 `interrupted`。检查工作目录后再决定是否重试写入。
+- 本机任务结果与会话绑定会持久化。脱敏无法识别所有自定义秘密，请避免将凭据直接写进提示词、会话键或日志。

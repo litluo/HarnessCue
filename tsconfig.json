@@ -12,6 +12,8 @@
   },
   "include": [
     "src",
-    "test"
-  ]
+    "test",
+    "scripts"
+  ],
+  "exclude": ["src/ui"]
 }

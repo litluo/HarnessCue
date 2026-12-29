@@ -195,7 +195,9 @@ async function probe(adapter:HarnessAdapter,preference:HarnessEntryPreference,en
   signal?.throwIfAborted()
   const catalog=selected?.status==='ready'?await adapter.probeCatalog(query(selected.path)):emptyCatalog()
   signal?.throwIfAborted()
-  const capabilities=adapter.id==='copilot'?{...adapter.capabilities,supportsEffort:Boolean(catalog.copilotEffortFlag)}:adapter.capabilities
+  const capabilities=adapter.id==='copilot'
+    ? {...adapter.capabilities,supportsEffort:Boolean(catalog.copilotEffortFlag && catalog.cliEfforts.length)}
+    : adapter.capabilities
   return {...catalog,id:adapter.id,capabilities,preference,preferenceError,candidates,
     status:selected?.status??'missing',path:selected?.path??null,version:selected?.version??null,
     source:selected?.source??null,sourceLabel:selected?.sourceLabel??null}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_HASH'; style-src 'sha256-STYLE_HASH'; base-uri 'none'; form-action 'none'">
+<title>HarnessCue Monitor</title>
+<style>/* STYLES */</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="currentColor"/><path d="M5 14h5l3-7 3 14 3-7h4" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>HarnessCue</div>
+  <div class="controls">
+    <label><input id="auto" type="checkbox" checked>自动刷新</label>
+    <button id="refresh">刷新</button>
+  </div>
+</header>
+<nav aria-label="看板视图">
+  <button data-tab="tasks" aria-pressed="true">任务监控</button>
+  <button data-tab="harnesses">Harness 与模型</button>
+  <button data-tab="sessions">会话管理</button>
+</nav>
+<div id="status" role="status">正在连接宿主…</div>
+<div id="notice" role="alert" hidden></div>
+<main id="view"></main>
+<dialog id="confirm"><h2>确认操作</h2><p></p><div class="controls"><button id="back">返回</button><button class="danger" id="proceed">确认</button></div></dialog>
+<script>/* SCRIPT */</script>
+</body>
+</html>

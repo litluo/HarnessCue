@@ -1,5 +1,5 @@
 import {harnessNames} from '../contracts/agents.ts'
-import type {Inputs} from '../contracts/tools.ts'
+import {monitorUri,type Inputs} from '../contracts/tools.ts'
 
 interface Schema {
   pattern?:string
@@ -53,6 +53,12 @@ function tool(name:keyof Inputs,description:string,inputSchema:Schema,readOnlyHi
 }
 
 export const tools=[
+  {...tool('harness_open_monitor','打开 HarnessCue 实时任务、模型与会话看板。',object({tab:choice('tasks','harnesses','sessions'),task_id}),true),
+    _meta:{ui:{resourceUri:monitorUri},'com.google.antigravity/ui':{entrypoints:[
+      {type:'aux_pane',title:'HarnessCue'},{type:'global',title:'HarnessCue'}
+    ]}}},
+  {...tool('harness_app_snapshot','获取看板快照。',object({refresh_harnesses:boolean,task_id,limit:integer(1,100)}),true),
+    _meta:{ui:{visibility:['app']}}},
   tool('harness_list','探测本机入口、模型、思考强度与隔离能力。',object({refresh:boolean,harness}),true),
   tool('harness_ask','同步只读问答。有 cwd 默认 read，否则 text。不支持目录只读时降级为 text。',object(read,'harness','prompt'),true,true),
   tool('harness_run','在指定目录同步执行写入任务，仅限 supportsWrite 为真的入口。',object(base,'harness','prompt','cwd'),false,true),
@@ -64,3 +70,9 @@ export const tools=[
   tool('harness_sessions','按条件列出或重置会话绑定。无筛选条件时 reset 清除所有绑定。',
     object({action:choice('list','reset'),session_key,harness,cwd},'action'))
 ]
+
+export const textTools=tools.filter(t=>t.name!=='harness_app_snapshot').map(tool=>{
+  if(tool.name!=='harness_open_monitor') return tool
+  const {name,inputSchema,annotations}=tool
+  return {name,inputSchema,annotations,description:'查看实时任务、就绪 Harness 与会话数量摘要。'}
+})
