@@ -14,12 +14,19 @@ const watchParent=()=>{
   setTimeout(()=>process.exit(3),8000)
 }
 const args=process.argv.slice(2)
-if(args.includes('--version')) console.log(process.env.FIXTURE_VERSION??(process.env.FIXTURE_COPILOT?'Copilot CLI 1.2.3':'Claude Code 1.2.3'))
+if(args.includes('app-server') && process.env.FIXTURE_CODEX) await import('./codex-fixture.mjs')
+else if(args.includes('--version')) console.log(process.env.FIXTURE_VERSION??(process.env.FIXTURE_COPILOT?'Copilot CLI 1.2.3':'Claude Code 1.2.3'))
 else if(args.includes('--help')) console.log(process.env.FIXTURE_COPILOT || '  --effort <level>  low, medium, high')
 else {
   let prompt=''
   for await(const chunk of process.stdin) prompt+=chunk
   appendFileSync(process.env.FIXTURE_ROOT+'/invocations',prompt+'\n')
+  if(process.env.FIXTURE_CODEX && args.includes('exec')){
+    console.log(JSON.stringify({type:'thread.started',thread_id:'persistent'}))
+    console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(args)}}))
+    console.log(JSON.stringify({type:'turn.completed'}))
+    process.exit(0)
+  }
   if(process.env.FIXTURE_COPILOT){
     console.log(JSON.stringify({cwd:process.cwd(),args,allow:process.env.COPILOT_ALLOW_ALL}))
     process.exit(0)
@@ -99,6 +106,13 @@ else {
     writeFileSync(process.env.FIXTURE_PID,String(process.pid))
     watchParent()
   }else{
+    if(prompt==='silent') await new Promise(resolve=>setTimeout(resolve,1500))
+    if(prompt==='busy'){
+      for(let i=0;i<6;i++){
+        await new Promise(resolve=>setTimeout(resolve,300))
+        process.stderr.write('.')
+      }
+    }
     if(prompt==='slow') await new Promise(resolve=>setTimeout(resolve,180))
     if(prompt==='fail') process.exit(2)
     const result=JSON.stringify({prompt,session_id,resume,cwd:process.cwd(),args,depth:process.env.HARNESSCUE_DEPTH,

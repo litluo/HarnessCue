@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- 完成 Phase 2C（空闲卡死检测与 Codex 可选常驻 `app-server` 无痕复用）：
+  - `harness_ask`、`harness_run`、`harness_start` 新增可选参数 `idle_timeout_sec`（支持环境变量 `HARNESSCUE_IDLE_TIMEOUT_SEC` 默认值及显式 `0` 覆盖），输出/有效进度通知自动续时，并与主动取消、总超时严格锁定首个终止原因。
+  - 新增 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=app-server`，默认保持 `exec`）：每轮完整执行离线配置探针、MCP 禁用与配置指纹复核，按严格隔离签名池化复用（最多 4 实例、LRU 与 10 分钟空闲回收、64 线程回收、Worktree 结束即释句柄），强制 `thread/start(ephemeral: true)` 内存无痕多轮续接且不写入 `~/.codex/sessions/`，并实现跨消息延迟 phase 确认脱敏、进度续时解耦、审批请求隔离拒绝、全路径进程树清理风险持久化与中断兜底；自动化测试扩充至 137 项。
 - 完成 Phase 2B（可选非侵入式 Git Worktree 隔离）：
   - `harness_run` 与 `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），在外置临时根目录（支持 `HARNESSCUE_WORKTREE_ROOT`）基于当前 `HEAD` 创建 detached worktree，支持子目录映射、并行隔离且绝不代为执行 `commit` / `merge` / `rebase` / `push` 或修改主仓分支与索引。
   - 新增 `harness_worktrees` 工具（`list` / `remove` / `prune`），配合 SQLite `worktrees` 表（兼容旧库无损升级）实现跨宿主写入与清理双向互斥、持久化风险保护、精确目标清理（不触碰仓库级未托管工作树）、取消信号传播、终态原子事务及后台补写；使用 `git diff --numstat -z` 先脱敏完整路径再格式化裁剪差异摘要。

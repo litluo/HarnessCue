@@ -66,12 +66,12 @@ function activityLines(adapter:HarnessAdapter,stream:'stdout'|'stderr',emit:Emit
 // Only enumerated flags and validated identifiers enter argv.
 // Prompts (including arbitrary native instructions) always travel over stdin.
 export function invoke(path:string,flags:string[],input:string,cwd:string,signal:AbortSignal,env:NodeJS.ProcessEnv,
-  adapter:HarnessAdapter,onActivity:Emit,onWarning:(text:string,pid:number|undefined)=>void,onLaunch?:()=>void){
+  adapter:HarnessAdapter,onActivity:Emit,onWarning:(text:string,pid:number|undefined)=>void,onLaunch?:()=>void,pulse?:()=>void){
   const {command,args,script}=executableCommand(path,flags)
   return new Promise<InvocationResult>((resolve,reject)=>{
     if(signal.aborted) return reject(new DomainError('调用已取消。'))
     const child=spawn(command,args,{cwd,env,stdio:'pipe',windowsHide:true,windowsVerbatimArguments:script,detached:process.platform!=='win32'})
-    if(onLaunch) child.once('spawn',onLaunch)
+    child.once('spawn',()=>{onLaunch?.();pulse?.()})
     const output:Buffer[]=[],errors:Buffer[]=[]
     const limit=adapter.streamJson?8:1
     const stdout=adapter.parseStreamLine?activityLines(adapter,'stdout',onActivity):undefined
@@ -96,6 +96,7 @@ export function invoke(path:string,flags:string[],input:string,cwd:string,signal
     signal.addEventListener('abort',abort,{once:true})
     child.stdout.on('data',(b:Buffer)=>{
       if(stopped) return
+      pulse?.()
       outputBytes+=b.length
       if((adapter.streamJson?outputBytes:outputBytes+errorBytes)>limit*1024*1024)
         return stop(new DomainError('Harness 输出超过 '+limit+' MiB，已终止。'))
@@ -103,6 +104,7 @@ export function invoke(path:string,flags:string[],input:string,cwd:string,signal
     })
     child.stderr.on('data',(b:Buffer)=>{
       if(stopped) return
+      pulse?.()
       errorBytes+=b.length
       if((adapter.streamJson?errorBytes:outputBytes+errorBytes)>1024*1024)
         return stop(new DomainError('Harness '+(adapter.streamJson?'错误输出':'输出')+'超过 1 MiB，已终止。'))

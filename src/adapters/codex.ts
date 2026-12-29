@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {mkdir,realpath} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join,resolve,win32} from 'node:path'
@@ -66,10 +67,14 @@ const id='codex'
 const desktopLabel='Codex Desktop (WindowsApps)'
 const desktopPath=/(?:^|[\\/])WindowsApps[\\/]OpenAI\.Codex_[^\\/]+[\\/]app[\\/]resources[\\/]codex\.exe$/i
 const args=(model:string|null,effort:string|null)=>modelArguments({harness:id,model,effort})
+function isolationFlags(sandbox:string,tools:string[]){
+  return [
+    '-c','approval_policy=never','-c',mcpBase,'-c','web_search=disabled',
+    ...(sandbox==='read-only'?['-c','project_doc_max_bytes=0']:[]),...disable(tools)]
+}
 function invocationFlags({ephemeral,model,effort}:CallOptions,sandbox:string,tools:string[]){
   return ['exec',...(ephemeral?['--ephemeral']:[]),'--skip-git-repo-check','--sandbox',sandbox,'--json',
-    '-c','approval_policy=never','-c',mcpBase,'-c','web_search=disabled',
-    ...(sandbox==='read-only'?['-c','project_doc_max_bytes=0']:[]),...disable(tools),...args(model,effort),'-']
+    ...isolationFlags(sandbox,tools),...args(model,effort),'-']
 }
 
 function resumedFlags(flags:string[],sessionId:string){
@@ -216,6 +221,7 @@ export const codex:HarnessAdapter={
     const effective=configuredMcpServers(initial.map(layer=>layer.config))
     let identityLayers=initial,merged:Record<string,unknown>|undefined
     let overrides=mcpDisableFlags(bootstrap,effective)
+    let recheck:(()=>Promise<void>)|undefined
     if(probe && probeLog){
       async function verifyConfigs(expand=false){
         const current=await readConfigs()
@@ -238,6 +244,7 @@ export const codex:HarnessAdapter={
         }
         guardLayers(added,nativeProfile??profile)
       }
+      recheck=async()=>{await verifyConfigs()}
       const first=await enabledMcpServers(probe,cwd,home,overrides,probeLog)
       const initialFileCount=files.size
       nativeMarkers=first.markers
@@ -267,7 +274,15 @@ export const codex:HarnessAdapter={
     if(catalog && options.effort && identity.model && Object.hasOwn(catalog.reasoning,identity.model) &&
       !catalog.reasoning[identity.model].levels.includes(options.effort))
       throw new DomainError('Codex 实际模型 '+identity.model+' 不支持显式 effort='+options.effort+'。')
-    return {...call,flags:resumeSession && resumeFlags?resumeFlags(resumeSession):flags,sessionIdentity:identity,resumeFlags}
+    // The persistent transport only accepts a policy produced by a complete offline probe.
+    const sandbox=readOnly?'read-only':'workspace-write'
+    const serverPolicy=options.appServer && recheck && options.ephemeral?{
+      flags:[...isolationFlags(sandbox,mode==='text'?['shell_tool','unified_exec',...blocked]:blocked),
+        ...overrides,...execLog,'-c','sandbox_mode='+sandbox,'-c','history.persistence=none','app-server'],
+      fingerprint:createHash('sha256').update(JSON.stringify([policySources,[...files].sort(),merged])).digest('hex'),
+      verify:recheck
+    }:undefined
+    return {...call,serverPolicy,flags:resumeSession && resumeFlags?resumeFlags(resumeSession):flags,sessionIdentity:identity,resumeFlags}
   },
   prepareEnvironment:codexProxyEnv,
   streamJson:true,

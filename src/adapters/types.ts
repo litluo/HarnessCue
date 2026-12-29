@@ -18,10 +18,11 @@ export type ProbeInteraction={initial:unknown;onLine:(line:string,send:(message:
 export type CallProbe=(flags:string[],cwd:string,interaction:ProbeInteraction)=>Promise<void>
 export type SessionIdentity={model:string|null;effort:string|null}
 type ModelOptions=SessionIdentity
-export type CallOptions=ModelOptions & {ephemeral:boolean;catalog?:Catalog;resumeSessionId?:string}
+export type CallOptions=ModelOptions & {ephemeral:boolean;appServer?:boolean;catalog?:Catalog;resumeSessionId?:string}
 export type {Mode as CallMode} from '../contracts/tools.ts'
 export type AgentCall={flags:string[];scratch?:boolean}
-export type PreparedCall=AgentCall & {env?:NodeJS.ProcessEnv;sessionIdentity?:SessionIdentity;resumeFlags?:(id:string)=>string[]}
+export type ServerPolicy={flags:string[];fingerprint:string;verify:()=>Promise<void>}
+export type PreparedCall=AgentCall & {serverPolicy?:ServerPolicy;env?:NodeJS.ProcessEnv;sessionIdentity?:SessionIdentity;resumeFlags?:(id:string)=>string[]}
 
 export interface HarnessAdapter {
   id:HarnessId

@@ -1,3 +1,4 @@
+import type {CodexPool} from './codex-pool.ts'
 import {harnessAdapter} from '../adapters/registry.ts'
 import {DomainError} from '../adapters/utils.ts'
 import {extractUsage} from '../adapters/usage.ts'
@@ -44,12 +45,16 @@ export function validateEffort(catalog:Harness,model:string|null,effort:string|n
 }
 
 export type Turn={
+  pool?:CodexPool
+  leaseValid?:()=>boolean
+  pulse?:()=>void
+  stopIdle?:()=>void
   workspace?:string
   launched?:boolean
   lease?:Lease
   next?:Session|null
   beforeWrite?:()=>void
-  blockWrite?:(pid:number|undefined)=>void
+  blockWrite?:(warning:string,pid:number|undefined)=>void
 }
 
 export async function execute(task:Task,input:Request,catalog:Harness,turn:Turn,
@@ -68,12 +73,13 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
   const {harness,effective_mode:mode}=task
   const workspace=turn.workspace??task.cwd
   const adapter=harnessAdapter(harness)
-  const ephemeral=input.ephemeral??!input.session_key
+  const pool=harness==='codex'?turn.pool:undefined
+  const ephemeral=pool?true:input.ephemeral??!input.session_key
   const key=turn.lease?.key
   const model=input.model??null,effort=input.effort??null
   if(effort && (!adapter.capabilities.supportsEffort || !catalog.capabilities.supportsEffort))
     throw new DomainError(harness+' 当前入口不支持显式 effort。')
-  const options={model,effort,ephemeral,catalog}
+  const options={model,effort,ephemeral,catalog,appServer:Boolean(pool)}
   const build=mode==='write'?adapter.buildWriteCall:mode==='read'?adapter.buildWorkspaceReadCall:adapter.buildTextCall
   const env=childEnvironment()
   const preparedEnv=adapter.prepareEnvironment?await adapter.prepareEnvironment(env):env
@@ -81,8 +87,14 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
     await runProbeProcess(path,flags,15000,process.platform,{...preparedEnv,...interaction.env},cwd,signal,interaction)
   }
   const protectedRoots=task.worktree?[task.worktree.repo_root,task.worktree.worktree_path]:workspace
-  const scratchDir=adapter.prepareCallNeedsTempDir || mode==='text'
-    ? await scratch(protectedRoots,mode==='text' && key?JSON.stringify(key):undefined):undefined
+  const warn=mode==='write' && turn.blockWrite?turn.blockWrite:(warning:string)=>{
+    task.cleanup_incomplete=true
+    task.warning=warning
+  }
+  const slot=await pool?.acquire({path,workspace,mode,env:preparedEnv,protectedRoots,signal,warn,
+    once:task.isolation==='worktree',previous:turn.lease?.previous?.nativeSessionId})
+  const scratchDir=slot??(adapter.prepareCallNeedsTempDir || mode==='text'
+    ? await scratch(protectedRoots,mode==='text' && key?JSON.stringify(key):undefined):undefined)
   const tempDir=scratchDir?.dir
   try{
     // Do not build provisional flags from a stale default before native config resolution.
@@ -101,23 +113,41 @@ async function invokeTurn(task:Task,input:Request,catalog:Harness,turn:Turn,
     task.effort=identity.effort??effort??reasoningOptions(catalog,model).defaultLevel
     const binding={mode,requestedModel:model,requestedEffort:effort,...identity}
     const previous=first?turn.lease?.previous:undefined
-    const resume=identity.model!==null && previous && previous.mode===mode &&
-      previous.model===identity.model && previous.effort===identity.effort &&
-      previous.requestedModel===model && previous.requestedEffort===effort?previous.nativeSessionId:undefined
+    const sameRequest=previous && previous.mode===mode &&
+      previous.requestedModel===model && previous.requestedEffort===effort
+    if(slot){
+      const policy=call.serverPolicy
+      if(!policy) throw new DomainError('Codex 离线隔离预检未完成，拒绝启动 app-server。')
+      const result=await slot.run(cwd,childEnv,policy,{
+        prompt:input.prompt,...identity,signal,emit,pulse:()=>turn.pulse?.(),
+        previous:sameRequest && previous.model!==null && previous.transport==='app-server'?previous.nativeSessionId:undefined,
+        version:turn.lease?.version,
+        async beforeTurn(){
+          await policy.verify()
+          signal.throwIfAborted()
+          if(turn.leaseValid && !turn.leaseValid()) throw new DomainError('会话已重置，已阻止提交本轮请求。')
+          if(mode==='write') turn.beforeWrite?.()
+        },
+        launched(){turn.launched=true}
+      }).finally(turn.stopIdle)
+      signal.throwIfAborted()
+      task.reply=result.reply
+      task.usage=result.usage
+      task.resumed=result.resumed
+      task.model=result.model
+      task.effort=result.effort
+      if(key) turn.next=result.token && result.model!==null
+        ?{...key,...binding,model:result.model,effort:result.effort,transport:'app-server',nativeSessionId:result.token,updated_at:Date.now()}
+        :null
+      return true
+    }
+    const resume=sameRequest && identity.model!==null && previous.model===identity.model &&
+      previous.effort===identity.effort && !previous.transport?previous.nativeSessionId:undefined
     const flags=resume?(call.resumeFlags?.(resume)??build({...options,resumeSessionId:resume}).flags):call.flags
     if(mode!=='write') adapter.preflightRead?.(workspace,cwd,childEnv)
     if(mode==='write') turn.beforeWrite?.()
-    const result=await invoke(path,flags,input.prompt,cwd,signal,childEnv,adapter,emit,
-      (warning,pid)=>{
-        task.cleanup_incomplete=true
-        task.warning=warning
-        if(mode==='write'){
-          turn.blockWrite?.(pid)
-          const risk='写任务的工作区可能仍有残余后代进程，请检查后再继续操作。'
-          task.warning+=risk
-          console.error(risk,task.task_id)
-        }
-      },()=>{turn.launched=true})
+    const result=await invoke(path,flags,input.prompt,cwd,signal,childEnv,adapter,emit,warn,
+      ()=>{turn.launched=true},turn.pulse).finally(turn.stopIdle)
     signal.throwIfAborted()
     task.usage=extractUsage(harness,result.stdout)
     try{

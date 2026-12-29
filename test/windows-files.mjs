@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url'
 import cp from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
 import {PassThrough,Writable} from 'node:stream'
-import {mkdtempSync,openSync,closeSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
+import {appendFileSync,mkdtempSync,openSync,closeSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 const spawn=cp.spawn
 if(process.platform==='win32'){
@@ -20,9 +20,19 @@ if(process.platform==='win32'){
     // Run the fixture directly so child.kill() also works when taskkill /T is unavailable.
     const fixture=fileURLToPath(new URL('./fixture.mjs',import.meta.url))
     const flags=Array.from(args.at(-1).slice(1,-1).matchAll(/"([^"]*)"/g),m=>m[1]).slice(1)
-    const child=spawn(process.execPath,[fixture,...flags],{...options,windowsVerbatimArguments:false,stdio})
+    const rpc=flags.includes('app-server') && options.env.FIXTURE_CODEX
+    const env=rpc?{...options.env,FIXTURE_INPUT:files[0]}:options.env
+    const child=spawn(process.execPath,[fixture,...flags],{...options,env,windowsVerbatimArguments:false,stdio})
     stdio.forEach(fd=>closeSync(fd))
-    child.stdin=new Writable({write(data,encoding,done){writeFileSync(files[0],data);done()}})
+    child.stdin=new Writable({
+      write(data,encoding,done){
+        try{appendFileSync(files[0],data);done()}catch(error){done(error)}
+      },
+      final(done){
+        if(rpc) try{appendFileSync(files[0],'EOF\n')}catch{}
+        done()
+      }
+    })
     child.stdout=new PassThrough()
     child.stderr=new PassThrough()
     const offsets=[0,0,0]
@@ -35,7 +45,7 @@ if(process.platform==='win32'){
         offsets[i]=data.length
       }
     }
-    const timer=options.env.FIXTURE_STREAM?setInterval(pump,15):undefined
+    const timer=rpc || options.env.FIXTURE_STREAM?setInterval(pump,15):undefined
     child.prependOnceListener('close',()=>{
       clearInterval(timer)
       pump()

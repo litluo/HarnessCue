@@ -42,7 +42,7 @@ const boolean={type:'boolean'}
 const object=(properties:Record<string,Schema>,...required:string[]):Schema=>
   ({type:'object',properties,required,additionalProperties:false})
 const harness=choice(...Object.keys(harnessNames)),cwd=string(4096),session_key=string(),task_id=string()
-const base={harness,prompt:string(1048576),cwd,session_key,ephemeral:boolean,timeout_sec:integer(0,2147483),
+const base={harness,prompt:string(1048576),cwd,session_key,ephemeral:boolean,timeout_sec:integer(0,2147483),idle_timeout_sec:integer(0,2147483),
   model:string(256,'^[a-zA-Z0-9][a-zA-Z0-9_.:@/+\\[\\]-]{0,255}$'),effort:string(24,'^[a-z][a-z0-9_-]{0,23}$')}
 const read={...base,mode:choice('read','text')}
 const write={...base,isolation:choice('inplace','worktree')}

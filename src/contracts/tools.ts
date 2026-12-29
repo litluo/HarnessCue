@@ -15,6 +15,7 @@ export interface Request {
   session_key?:string
   ephemeral?:boolean
   timeout_sec?:number
+  idle_timeout_sec?:number
 }
 export type Isolation='inplace'|'worktree'
 export interface WorktreeSummary {
@@ -61,6 +62,7 @@ export interface Task {
 export type SessionFilter={session_key?:string;harness?:HarnessId;cwd?:string}
 export type Session=Required<SessionFilter> & {
   nativeSessionId:string
+  transport?:'app-server'
   mode:Mode
   model:string|null
   effort:string|null

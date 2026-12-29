@@ -100,9 +100,17 @@ export class Storage {
       if(!active && safe.worktree) this.worktrees.finish(task.task_id,safe.worktree,Boolean(task.cleanup_incomplete))
     })
   }
-  markWriteRisk(taskId:string){
-    this.db.prepare(`UPDATE tasks SET snapshot=json_set(snapshot,'$.cleanup_incomplete',json('true'))
-      WHERE owner=? AND id=? AND status='running' AND effective_cwd IS NOT NULL`).run(this.owner,taskId)
+  markWriteRisk(taskId:string,warning='进程树清理未确认，请人工核实。'){
+    // Idle eviction can happen long after the originating task was committed.
+    immediate(this.db,()=>{
+      const result=this.db.prepare(`UPDATE tasks SET
+        snapshot=json_set(snapshot,'$.cleanup_incomplete',json('true'),'$.warning',?),
+        preview=json_set(preview,'$.cleanup_incomplete',json('true'),'$.warning',?)
+        WHERE owner=? AND id=? AND effective_cwd IS NOT NULL`).run(warning,warning,this.owner,taskId)
+      if(result.changes) this.db.prepare(`UPDATE worktrees SET
+        summary_json=json_set(summary_json,'$.cleanup_incomplete',json('true')),updated_at=?
+        WHERE task_id=? AND status!='removed'`).run(Date.now(),taskId)
+    })
   }
   monitorCounts(){
     return this.db.prepare(`SELECT
@@ -159,6 +167,11 @@ export class Storage {
     this.flushLeases()
     if(this.pendingReleases.size>=64) throw new Error('会话租约待释放数量已达上限。')
     return acquire(this.db,this.owner,key)
+  }
+  ownsLease(lease:Lease){
+    const {key,owner,version}=lease
+    return Boolean(this.db.prepare('SELECT 1 FROM sessions WHERE session_key=? AND harness=? AND cwd=? AND leaseOwner=? AND version=?')
+      .get(key.session_key,key.harness,key.cwd,owner,version))
   }
   release(lease:Lease,next?:Session|null){return release(this.db,lease,next)}
   bind(session:Session){

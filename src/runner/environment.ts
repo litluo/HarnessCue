@@ -24,3 +24,17 @@ export function delegation(env=process.env){
 export function childEnvironment(overrides?:NodeJS.ProcessEnv):NodeJS.ProcessEnv{
   return {...agentEnvironment({...process.env,...overrides}),...delegation()}
 }
+
+export function idleTimeout(value?:number,env=process.env){
+  const seconds=value??setting(env,'HARNESSCUE_IDLE_TIMEOUT_SEC',0)
+  if(!Number.isSafeInteger(seconds) || seconds<0 || seconds>2147483)
+    throw new DomainError('idle_timeout_sec / HARNESSCUE_IDLE_TIMEOUT_SEC 必须是 0–2147483 的整数。')
+  return seconds
+}
+
+export function codexTransport(env=process.env){
+  const mode=env.HARNESSCUE_CODEX_TRANSPORT??'exec'
+  if(mode!=='exec' && mode!=='app-server')
+    throw new DomainError('HARNESSCUE_CODEX_TRANSPORT 只支持 exec 或 app-server。')
+  return mode
+}

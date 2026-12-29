@@ -1,3 +1,4 @@
+import {CodexPool} from './codex-pool.ts'
 import {join} from 'node:path'
 import {GitStopped} from './worktree-git.ts'
 import {randomUUID} from 'node:crypto'
@@ -12,7 +13,7 @@ import {isEffortId,isModelId} from '../harnesses/models.ts'
 import type {HarnessId} from '../contracts/agents.ts'
 import type {Task,Start,Inputs,SessionFilter,WorktreeResult} from '../contracts/tools.ts'
 import {Storage} from '../storage/index.ts'
-import {concurrency,delegation,queuedLimit,queuedPromptBytes} from './environment.ts'
+import {codexTransport,concurrency,delegation,idleTimeout,queuedLimit,queuedPromptBytes} from './environment.ts'
 import {createWorktree,executionDirectory,finishWorktree,planWorktree,removeWorktree,type WorktreePlan} from './worktree.ts'
 import {managed,type TreeRecord} from '../storage/worktrees.ts'
 import {execute,type Turn} from './execute.ts'
@@ -24,7 +25,9 @@ type Job={
   lock?:string
   plan?:WorktreePlan
   timer?:NodeJS.Timeout
-  cause?:'cancelled'|'interrupted'|'timeout'
+  idleTimer?:NodeJS.Timeout
+  appServer:boolean
+  cause?:'cancelled'|'interrupted'|'timeout'|'idle'
   done:Promise<Task>
   finish:(task:Task)=>void
 }
@@ -36,6 +39,7 @@ export function directory(path:string){
 }
 export class Runner {
   readonly db:Storage
+  private codexPool=new CodexPool()
   private max=concurrency()
   private maxQueued=queuedLimit()
   private retryTimer?:NodeJS.Timeout
@@ -47,6 +51,7 @@ export class Runner {
   private jobs=new Map<string,Job>()
   private events=new EventEmitter().setMaxListeners(0)
   private locks=new Set<string>()
+  private pendingRisks=new Map<string,string>()
   private blockedWrites=new Map<string,string>()
   private running=0
   private managing=new Set<Promise<WorktreeResult>>()
@@ -75,6 +80,8 @@ export class Runner {
     this.shutdownSignal.throwIfAborted()
     signal?.throwIfAborted()
     const {harness,mode='write',model,effort,session_key}=input
+    const appServer=harness==='codex' && codexTransport()==='app-server'
+    const idle_timeout_sec=idleTimeout(input.idle_timeout_sec)
     if(!input.prompt.trim() || (model!==undefined && !isModelId(model)) || (effort!==undefined && !isEffortId(effort)))
       throw new DomainError('无效的 prompt、model 或 effort。')
     const cwd=directory(input.cwd??(mode==='write'?'':process.cwd()))
@@ -86,7 +93,7 @@ export class Runner {
     const capabilities=harnessAdapter(harness).capabilities
     if(effort && !capabilities.supportsEffort) throw new DomainError(harness+' 当前入口不支持显式 effort。')
     if(mode==='write' && !capabilities.supportsWrite) throw new DomainError(capabilities.sessionNote)
-    const lock=session_key && !input.ephemeral && capabilities.supportsSessionResume?JSON.stringify([harness,cwd,session_key]):undefined
+    const lock=session_key && (appServer || !input.ephemeral) && capabilities.supportsSessionResume?JSON.stringify([harness,cwd,session_key]):undefined
     if(this.running>=this.max || (lock && this.locks.has(lock))){
       const queued=[...this.jobs.values()].filter(job=>job.task.status==='queued')
       if(queued.length>=this.maxQueued) throw new DomainError('等待队列任务数已达上限。')
@@ -107,7 +114,7 @@ export class Runner {
     const controller=new AbortController()
     let finish!:Job['finish']
     const done=new Promise<Task>(resolve=>{finish=resolve})
-    const job={task,input:{...input},lock,controller,done,finish,plan}
+    const job={task,input:{...input,idle_timeout_sec},lock,controller,done,finish,plan,appServer}
     this.jobs.set(task.task_id,job)
     const abort=()=>this.stop(job,this.shutdownSignal.aborted?'interrupted':'cancelled')
     signal?.addEventListener('abort',abort,{once:true})
@@ -132,6 +139,30 @@ export class Runner {
       void this.run(job)
     }
   }
+  // Slots retain only the owning write scope and ID, never the job or prompt.
+  private writeRisk(taskId:string,root:string){
+    return (warning:string,pid:number|undefined)=>{
+      const message=sanitizeActivityText(warning)+'写任务的工作区可能仍有残余后代进程，请检查后再继续操作。'
+      this.blockedWrites.set(root,'任务 '+taskId+'（PID '+pid+'）未确认进程树清理完成。已阻止此目录写入，请人工核实残余进程。')
+      const task=this.jobs.get(taskId)?.task??this.unsaved.get(taskId)
+      if(task){
+        task.cleanup_incomplete=true
+        task.warning=message
+      }
+      console.error(message,taskId)
+      try{this.db.markWriteRisk(taskId,message)}
+      catch{
+        this.pendingRisks.set(taskId,message)
+        this.scheduleFlush()
+      }
+    }
+  }
+  private flushRisks(){
+    for(const [id,warning] of this.pendingRisks){
+      try{this.db.markWriteRisk(id,warning);this.pendingRisks.delete(id)}
+      catch{break}
+    }
+  }
   private async run(job:Job){
     const {task,input,controller}=job
     task.status='running'
@@ -140,6 +171,14 @@ export class Runner {
     const writeRoot=job.plan?.summary.worktree_path??task.cwd
     let tree:TreeRecord|undefined
     const turn:Turn={
+      pool:job.appServer?this.codexPool:undefined,
+      leaseValid:()=>!turn.lease || this.db.ownsLease(turn.lease),
+      pulse:()=>{
+        if(!input.idle_timeout_sec || job.cause) return
+        if(job.idleTimer) job.idleTimer.refresh()
+        else job.idleTimer=setTimeout(()=>this.stop(job,'idle'),input.idle_timeout_sec*1000)
+      },
+      stopIdle:()=>{clearTimeout(job.idleTimer);job.idleTimer=undefined},
       // A concurrent cancellation can finish during asynchronous preflight.
       beforeWrite:()=>{
         this.checkWrite(writeRoot,task.task_id)
@@ -149,10 +188,7 @@ export class Runner {
         }
         else if(directory(task.cwd)!==task.cwd) throw new DomainError('写入目录在排队期间发生变化，已拒绝调用。')
       },
-      blockWrite:pid=>{
-        this.blockedWrites.set(writeRoot,'任务 '+task.task_id+'（PID '+pid+'）未确认进程树清理完成。已阻止此目录写入，请人工核实残余进程。')
-        try{this.db.markWriteRisk(task.task_id)}catch{console.error('写入风险将在终态提交时重试。',task.task_id)}
-      }
+      blockWrite:this.writeRisk(task.task_id,writeRoot)
     }
     if(input.timeout_sec) job.timer=setTimeout(()=>this.stop(job,'timeout'),input.timeout_sec*1000)
     try{
@@ -187,10 +223,11 @@ export class Runner {
         task.warning=error.message
       }
       task.status=job.cause==='cancelled'||job.cause==='interrupted'?job.cause:'failed'
-      task.error=job.cause==='timeout'?'任务超时，已请求终止。':job.cause?
+      task.error=job.cause==='idle'?'任务空闲超时（连续 '+input.idle_timeout_sec+' 秒无输出），已请求终止。':job.cause==='timeout'?'任务超时，已请求终止。':job.cause?
         (task.cleanup_incomplete?'已请求停止，未确认进程树清理完成。':'任务已停止。'):
         error instanceof DomainError?sanitizeActivityText(error.message):'执行失败，请检查本地环境与入口。'
     }finally{
+      turn.stopIdle?.()
       if(job.plan && tree){
         const terminal=task.status
         task.status='running'
@@ -198,12 +235,10 @@ export class Runner {
         // A new cancellation during finalization must stop the Git child.
         const signal=controller.signal.aborted?undefined:controller.signal
         await finishWorktree(this.db.worktrees,tree,job.plan,task,Boolean(turn.launched),signal)
-        task.status=job.cause==='timeout'?'failed':job.cause??terminal
+        task.status=job.cause==='timeout'||job.cause==='idle'?'failed':job.cause??terminal
         if(job.cause && !task.error) task.error=job.cause==='timeout'?'任务超时。':'任务已停止。'
-        if(task.cleanup_incomplete && !this.blockedWrites.has(writeRoot)){
-          this.blockedWrites.set(writeRoot,'工作树进程清理未确认，请人工核实残余进程。')
-          try{this.db.markWriteRisk(task.task_id)}catch{console.error('工作树风险将在终态提交时重试。',task.task_id)}
-        }
+        if(task.cleanup_incomplete && !this.blockedWrites.has(writeRoot))
+          turn.blockWrite?.(task.warning??'工作树进程清理未确认。',undefined)
       }
       clearTimeout(job.timer)
       this.db.flushLeases()
@@ -221,10 +256,11 @@ export class Runner {
     if(this.retryTimer || this.shutdownSignal.aborted) return
     this.retryTimer=setTimeout(()=>{
       this.retryTimer=undefined
+      this.flushRisks()
       this.flushTasks()
       this.db.flushLeases()
       this.db.worktrees.flushRemovals()
-      const pending=this.unsaved.size>0 || this.db.hasPendingReleases || this.db.worktrees.hasPendingRemovals
+      const pending=this.pendingRisks.size>0 || this.unsaved.size>0 || this.db.hasPendingReleases || this.db.worktrees.hasPendingRemovals
       this.backoff=pending?Math.min(5000,this.backoff*2):100
       if(pending) this.scheduleFlush()
     },this.backoff).unref()
@@ -261,6 +297,7 @@ export class Runner {
     if(job.cause) return job.done
     job.cause=cause
     clearTimeout(job.timer)
+    clearTimeout(job.idleTimer)
     job.controller.abort()
     if(job.task.status==='queued'){
       job.task.status=cause==='interrupted'?'interrupted':'cancelled'
@@ -362,12 +399,15 @@ export class Runner {
     this.shutdown.abort()
     clearTimeout(this.retryTimer)
     await Promise.all([...this.jobs.values()].map(job=>this.stop(job,'interrupted')))
+    await this.codexPool.close()
     await Promise.allSettled(this.managing)
     await Promise.all([...this.scans.values()].map(scan=>scan.drain()))
     for(let i=0;i<3 && this.unsaved.size;i++) this.flushTasks()
     if(this.unsaved.size) console.error('关闭时仍有未落盘的终态任务',this.unsaved.size)
     for(let i=0;i<3 && this.db.worktrees.hasPendingRemovals;i++) this.db.worktrees.flushRemovals()
     if(this.db.worktrees.hasPendingRemovals) console.error('关闭时仍有已删除工作树的登记未落盘。')
+    for(let i=0;i<3 && this.pendingRisks.size;i++) this.flushRisks()
+    if(this.pendingRisks.size) console.error('关闭时仍有写入风险标记未落盘。',this.pendingRisks.size)
     this.db.close()
   }
 }

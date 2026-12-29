@@ -59,7 +59,37 @@ node src/cli.ts --print-config all
 
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
-同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
+同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。默认传输下，`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
+
+### 总超时与空闲超时
+
+`harness_ask`、`harness_run`、`harness_start` 均接受 `timeout_sec` 和 `idle_timeout_sec`，单位为秒，取值为 0 至 2147483 的整数。总超时从任务开始运行时计算，覆盖调用准备阶段。空闲超时从模型进程启动或进入常驻传输调用时计算。普通 CLI 的标准输出或错误输出每收到一块字节就重新计时，无需等到换行。常驻模式只用当前 turn 的进度通知续时。
+
+例如，下列参数允许任务运行 15 分钟，连续 90 秒没有输出时提前停止。
+
+```json
+{
+  "harness": "codex",
+  "mode": "read",
+  "cwd": "/path/to/repo",
+  "prompt": "审阅当前模块的错误处理",
+  "timeout_sec": 900,
+  "idle_timeout_sec": 90,
+  "session_key": "review"
+}
+```
+
+单次传入 `idle_timeout_sec: 0` 可关闭全局空闲限制。长时间静默的推理、构建和测试可能触发空闲超时，请按任务调整。超时显示为 `failed`，错误信息会区分总超时与空闲超时。主动取消显示为 `cancelled`。以最先发生的停止原因为准。
+
+### 可选的 Codex 内存会话
+
+在宿主启动 HarnessCue 的环境中设置 `HARNESSCUE_CODEX_TRANSPORT=app-server` 并重启服务。其他四家入口不受影响。使用支持 [Codex App Server](https://developers.openai.com/codex/app-server/) 的本机 CLI。默认的 `exec` 模式仍然可用。
+
+- 每轮仍会启动离线配置探针。常驻模型进程通过 stdio 通信，无需额外端口。所有新线程都请求 `ephemeral: true`，即使请求指定 `ephemeral: false` 也不会切换到持久化历史。
+- **是否续接由 `session_key` 决定。** 在同一个宿主中，目录、模式、模型、强度和隔离配置一致时，重复使用示例中的键可续接内存线程。显式 `ephemeral: true` 和键可同时使用。要完全独立地提问，请省略键。若服务端未明确确认无痕线程，调用会在发送提示词前失败。若本地和服务端都无法确认模型，本轮结束后不保留绑定。
+- 重置绑定、切换宿主、配置变化、进程退出或被回收后，下次调用会开启新线程。用返回值 `resumed` 确认是否续接。已提交的 turn 失败后不会自动重放，请先检查工作目录再决定是否重试。
+- 每个服务最多保留 4 个实例，空闲 10 分钟后回收。Worktree 任务结束即关闭对应进程，仍不接受 `session_key`。若服务请求交互审批或输入，HarnessCue 会拒绝并中止本轮。
+- 常驻进程的标准错误输出无法可靠归属单个任务，不展示也不写入任务快照。无痕仅指 Codex 的原生会话历史。HarnessCue 仍会保存脱敏任务结果、活动摘要和复用绑定标记。不要在提示词和日志中放入凭据。
 
 ## 用独立 Worktree 执行写任务
 
@@ -116,6 +146,8 @@ node src/cli.ts --print-config all
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
 | `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |
+| `HARNESSCUE_IDLE_TIMEOUT_SEC` | 所有入口的默认空闲超时，默认 0 表示禁用。请求中的 `idle_timeout_sec` 优先。 |
+| `HARNESSCUE_CODEX_TRANSPORT` | 仅 Codex 生效，取值为 `exec`（默认）或 `app-server`。非法值会拒绝 Codex 调用。 |
 | `HARNESSCUE_WORKTREE_ROOT` | 默认位于系统临时目录下的 `harnesscue-worktrees`。可指定独立的绝对路径。不能使用文件系统根、仓库的祖先或子目录，路径各级不得经符号链接或 junction 重定向。 |
 | `HARNESSCUE_DEPTH`、`HARNESSCUE_MAX_DEPTH` | 默认深度 0、最大深度 1。子进程自动递增深度，达到上限拒绝再次委派。 |
 | `HARNESSCUE_APP_HTML` | 开发时覆盖看板路径。只使用可信的非空 UTF-8 普通文件，文件及祖先目录均不能是符号链接或 junction，大小严格小于 10 MiB。下一次读取资源时生效。 |
@@ -124,6 +156,6 @@ node src/cli.ts --print-config all
 
 - 入口为 `missing` 或 `unverified` 时，检查宿主的 PATH、启动脚本、执行权限和诊断原因。若出现 `EPERM`，确认宿主允许创建子进程和管道。
 - 看板空白时，重新运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
-- 出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。当前版本没有自动解锁工具，请由维护者在所有相关宿主停止并备份数据库后人工处理。
+- 即使任务已结束，回收常驻进程时仍可能补记清理告警。出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。当前版本没有自动解锁工具，请由维护者在所有相关宿主停止并备份数据库后人工处理。
 - 任务归属其他服务时，从原宿主取消。数据库关闭或宿主异常退出后，遗留任务可能显示为 `interrupted`。检查工作目录后再决定是否重试写入。
 - 本机任务结果与会话绑定会持久化。脱敏无法识别所有自定义秘密，请避免将凭据直接写进提示词、会话键或日志。

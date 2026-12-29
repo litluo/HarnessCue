@@ -36,7 +36,7 @@
 - `harness_run` / `harness_start` 新增可选参数 `isolation: "inplace" | "worktree"`（默认 `"inplace"`），支持 `HARNESSCUE_WORKTREE_ROOT`。
 - `worktree` 模式在外置临时目录基于当前 `HEAD` 创建 detached worktree，结束后仅回报 `worktree_path`、`changed_files`、`diff_stat` 摘要，绝不代为 `commit` / `merge` / `push`，并提供轻量清理入口及看板摘要展示。
 
-### 阶段 `2C` · Codex `app-server` 常驻无痕复用与卡死检测
+### 阶段 `2C` · Codex `app-server` 常驻无痕复用与卡死检测（已完成）
 
 - 评估并实现 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=exec | app-server`），支持内存级无痕多轮复用并保持同等防递归隔离。
 - 新增空闲卡死检测（`idle_timeout_sec`），与总超时 `timeout_sec` 互补。
