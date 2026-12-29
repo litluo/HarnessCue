@@ -1,3 +1,4 @@
+import { appVersion } from '../contracts/tools.ts'
 import type { Runner } from '../runner/index.ts'
 import type { Harness, ReasoningOptions } from '../contracts/agents.ts'
 import type { Inputs, Snapshot, MonitorHarness, MonitorSession, Task } from '../contracts/tools.ts'
@@ -63,7 +64,7 @@ export async function monitorSummary(r: Runner, signal: AbortSignal) {
   const { running, queued, sessions, unsaved } = r.monitorCounts()
   const ready = inventory.filter((h) => h.status === 'ready').map((h) => h.id)
   return (
-    '当前宿主未声明 MCP Apps UI 能力，以下为实时状态摘要。\n' +
+    '当前宿主未声明 MCP Apps UI 能力。缺少 capabilities.extensions["io.modelcontextprotocol/ui"]（text/html;profile=mcp-app）。Codex 请检查 [features] 下 enable_mcp_apps = true，重载 MCP 或新建会话。以下为实时状态摘要。\n' +
     '运行中 ' +
     running +
     ' 个，排队中 ' +
@@ -151,6 +152,7 @@ export async function snapshot(
   }
   const trees = displayWorktrees(await r.worktrees({ action: 'list' }), 22 * 1024)
   return {
+    serverVersion: appVersion,
     readOnly: r.readOnly,
     tasks,
     detail,

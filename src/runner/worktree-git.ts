@@ -16,7 +16,7 @@ import { containsPath, DomainError, gitEnvironment } from '../adapters/utils.ts'
 import { stopTree } from '../adapters/shared.ts'
 
 type Output = { text: string; truncated: boolean }
-type Control = { signal?: AbortSignal; timeoutMs?: number }
+type Control = { onChunk?: (chunk: Buffer) => void; signal?: AbortSignal; timeoutMs?: number }
 
 export class GitStopped extends DomainError {
   readonly incomplete: boolean
@@ -71,15 +71,18 @@ function fallback(cwd: string) {
   const fd = openSync(path, 'wx+', 0o600)
   return {
     fd,
-    read(limit: number) {
+    read(limit: number, onChunk?: Control['onChunk']) {
       const size = fstatSync(fd).size
-      const buffer = Buffer.alloc(Math.min(size, limit))
-      for (let offset = 0; offset < buffer.length; ) {
-        const n = readSync(fd, buffer, offset, buffer.length - offset, offset)
+      const length = Math.min(size, limit)
+      const buffer = Buffer.alloc(onChunk ? Math.min(length, 65536) : length)
+      for (let offset = 0; offset < length; ) {
+        const start = onChunk ? 0 : offset
+        const n = readSync(fd, buffer, start, Math.min(buffer.length, length - offset), offset)
         if (!n) throw new DomainError('Git 输出不完整。')
+        onChunk?.(buffer.subarray(0, n))
         offset += n
       }
-      return { text: buffer.toString('utf8'), truncated: size > limit }
+      return { text: onChunk ? '' : buffer.toString('utf8'), truncated: size > limit }
     },
     close() {
       closeSync(fd)
@@ -123,7 +126,7 @@ export async function git(
   cwd: string,
   args: string[],
   limit = 65536,
-  { signal, timeoutMs = 30000 }: Control = {}
+  { signal, onChunk, timeoutMs = 30000 }: Control = {}
 ): Promise<Output> {
   signal?.throwIfAborted()
   const { flags, ...options } = command(cwd, args)
@@ -146,7 +149,11 @@ export async function git(
     const chunks: Buffer[] = []
     let bytes = 0
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (bytes < limit) chunks.push(chunk.subarray(0, limit - bytes))
+      if (bytes < limit) {
+        const part = chunk.subarray(0, limit - bytes)
+        if (onChunk) onChunk(part)
+        else chunks.push(part)
+      }
       bytes += chunk.length
     })
     await new Promise<void>((resolve, reject) => {
@@ -187,7 +194,7 @@ export async function git(
       if (signal?.aborted) abort()
     })
     return file
-      ? file.read(limit)
+      ? file.read(limit, onChunk)
       : { text: Buffer.concat(chunks).toString('utf8'), truncated: bytes > limit }
   } finally {
     try {

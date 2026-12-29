@@ -25,6 +25,10 @@ export interface WorktreeSummary {
   repo_root: string
   worktree_path: string
   base_commit: string
+  state_unverified?: string
+  head_commit?: string
+  commits_ahead?: number
+  base_diff_files_total?: number
   status: 'active' | 'retained' | 'removed' | 'failed'
   changed_files: string[]
   changed_files_total: number
@@ -35,6 +39,7 @@ export interface WorktreeSummary {
 }
 export type ManagedWorktree = WorktreeSummary & { task_id: string; cleanup_incomplete?: boolean }
 export interface WorktreeResult {
+  confirm_token?: string
   worktrees: ManagedWorktree[]
   dry_run?: boolean
   would_remove?: string[]
@@ -46,7 +51,7 @@ export interface WorktreeResult {
   pending_updates?: number
   truncated?: boolean
 }
-export type Start = Request & { isolation?: Isolation } & (
+export type Start = Request & { allow_fallback?: boolean; isolation?: Isolation } & (
     | { mode: 'write'; cwd: string }
     | { mode?: 'read' | 'text' }
   )
@@ -69,6 +74,10 @@ export interface Task {
   activity?: ActivityEvent[]
   usage?: TokenUsage | null
   reply?: string
+  degraded?: true
+  reply_offset?: number
+  reply_total_chars?: number
+  reply_has_more?: boolean
   error?: string
   resumed?: boolean
   warning?: string
@@ -106,6 +115,7 @@ export type MonitorSession = Pick<
   'harness' | 'session_key' | 'cwd' | 'model' | 'effort' | 'updated_at'
 > & { masked?: boolean }
 export interface Snapshot {
+  serverVersion: string
   readOnly?: boolean
   tasks: Task[]
   worktrees: ManagedWorktree[]
@@ -118,13 +128,14 @@ export interface Inputs {
   harness_open_monitor: { tab?: MonitorTab; task_id?: string }
   harness_app_snapshot: { refresh_harnesses?: boolean; task_id?: string; limit?: number }
   harness_list: { refresh?: boolean; harness?: HarnessId }
-  harness_ask: Request & { mode?: 'text' | 'read' }
+  harness_ask: Request & { allow_fallback?: boolean; mode?: 'text' | 'read' }
   harness_run: Request & { cwd: string; isolation?: Isolation }
   harness_worktrees: {
     action: 'list' | 'remove' | 'prune'
     worktree_id?: string
     repo_root?: string
     dry_run?: boolean
+    confirm_token?: string
     force?: boolean
     all_repos?: boolean
   }
@@ -132,6 +143,8 @@ export interface Inputs {
   harness_status: {
     task_id?: string
     task_ids?: string[]
+    reply_offset?: number
+    reply_length?: number
     wait_ms?: number
     include_activity?: boolean
     limit?: number
@@ -146,7 +159,9 @@ export interface Outputs {
   harness_ask: Task
   harness_run: Task
   harness_worktrees: WorktreeResult
-  harness_start: Pick<Task, 'task_id'>
+  harness_start: Pick<Task, 'task_id' | 'effective_mode' | 'degraded' | 'warning'> & {
+    requested_mode: Mode
+  }
   harness_status: { tasks: Task[] }
   harness_cancel: Task
   harness_sessions: { sessions: MonitorSession[]; truncated?: boolean } | { reset: number }

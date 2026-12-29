@@ -43,7 +43,23 @@ node src/cli.ts --print-config all
 
 重新加载宿主或重启会话后检查工具列表。插件可能给工具名添加前缀。请只在受信任的本机环境中注册，并在允许写入前核对目录和宿主授权。
 
-## 只读异步审阅（`v0.2.0-rc.2`）
+### 检查客户端接入
+
+按「配置写入 → 服务可启动 → 工具已发现 → 当前会话可用（需重载或新建会话） → 看板可用」逐步验证。
+
+1. 写入目标客户端的配置，检查注册项与入口路径。
+2. 在宿主的 MCP 管理页确认 stdio 服务启动并完成握手。
+3. 查看工具列表中是否有 harness_list 和 harness_start。
+4. 重载 MCP 或新建会话，在当前对话调用 harness_list。
+5. 打开 harness_open_monitor，手动刷新并检查最近成功时间。
+
+Codex 只读模板包含 `tool_timeout_sec = 180` 和 8 个工具的 `enabled_tools`。将 `enable_mcp_apps = true` 合入 `[features]`，已有该表时只更新键值。使用白名单的宿主应同时放行 `harness_open_monitor` 与私有工具 `harness_app_snapshot`。写入配置后重载 MCP 或新建会话。
+
+运行 `node src/cli.ts --doctor --client codex`，可替换为上表任一目标，并可加 `--json`。诊断只读检查默认位置的注册项、可执行文件、入口脚本、只读参数、工具权限、本地 HTML 和 Codex 的 Apps 设置。Claude 会检查当前项目和用户配置，DSH 会依次查找 desktop、headless、web。自定义目录或其他 profile 请另行核对。完整服务未传 `--read-only` 时会提示确认权限。桌面渲染和刷新仍需在实际客户端验证。
+
+Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果，检查子进程和管道权限。入口缺失时核对 `LOCALAPPDATA` 和 `PATH`。若 `.cmd` 路径含特殊字符，请使用可信的原生可执行入口。
+
+## 只读异步审阅（`v0.2.0-rc.3`）
 
 如果宿主有单次调用超时，建议单独注册只读服务。运行 `node src/cli.ts --print-config codex --read-only`，可将 `codex` 换成其他目标或 `all`。模板会把 `--read-only` 写入服务启动参数。直接启动可用 `harnesscue --read-only`，也可设置 `HARNESSCUE_READ_ONLY=1` 或 `true` 后重启服务。
 
@@ -58,14 +74,18 @@ node src/cli.ts --print-config all
 | 模型可见工具 | 使用方式 |
 | --- | --- |
 | `harness_list` | 用 `{}` 获取五家入口，或传入 `harness` 和 `refresh: true` 强制重扫指定入口。 |
-| `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。缺少只读能力时降级为隔离纯文本，检查 `effective_mode`。 |
+| `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。检查 `effective_mode` 确认实际能力。 |
 | `harness_run` | 同步执行写任务。默认在指定 `cwd` 操作，可传 `isolation: "worktree"` 在独立目录中执行。 |
-| `harness_start` | 异步返回 `task_id`。默认 `write`，必须指定有效目录。审阅任务应显式传 `mode: "read"`。 |
+| `harness_start` | 默认模式同 `harness_ask`。异步返回 `task_id`、`requested_mode` 和 `effective_mode`。写入须显式传 `mode: "write"` 与有效 `cwd`。 |
 | `harness_status` | 单查用 `task_id`，批量用 `task_ids`（1 至 100 项），两者不可混用。仅无 ID 的列表查询可传 `limit`（1 至 100）。不存在的 ID 不返回任务。可设 `include_activity: true` 查看近期活动，`wait_ms` 上限为 150000 毫秒（150 秒），任一目标结束即返回。 |
 | `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
 | `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
 | `harness_worktrees` | 用 `list` 查看托管工作树，`remove` 按 ID 删除一棵，`prune` 批量清理已结束且可安全删除的工作树。 |
 | `harness_open_monitor` | 用 `{}` 打开看板，或传入 `tab` 与 `task_id` 定位视图。 |
+
+两种服务均按以下规则处理 `harness_ask` 和 `harness_start`。Antigravity 和 Copilot 无法直接只读访问目录。显式传 `mode: "read"` 时默认拒绝，只有 `allow_fallback: true` 才允许改用 `text`。只传 `cwd` 且省略 `mode` 时允许兼容降级，可用 `allow_fallback: false` 禁止。发生降级时，任务和启动回执包含 `degraded: true` 与 `warning`。若只需要分析片段，可直接用 `mode: "text"` 并在 `prompt` 中附上必要源码。
+
+长回复请用 `harness_status` 单查，例如 `{"task_id":"实际ID","reply_offset":0,"reply_length":16384}`。偏移范围为 0 至 100000000，长度范围为 1 至 131072，默认分别为 0 和 16384。传入任一分页参数后，任务返回 `reply_offset`、`reply_total_chars` 和 `reply_has_more`。偏移按脱敏后的 Unicode 码点计数。响应受 512 KiB 限制，下一次偏移应加上实际收到的字符数（JavaScript 用 `Array.from(reply).length`）。若 `reply_has_more` 为假即可停止。批量和列表查询不能分页读取回复。
 
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
@@ -124,6 +144,8 @@ node src/cli.ts --print-config all
 
 ### 查看与清理
 
+未提交变更见 `changed_files_total` 和 `diff_stat`。比较 `head_commit` 与 `base_commit` 判断 HEAD 是否偏移。`commits_ahead` 是基线未包含的提交数，`base_diff_files_total` 是两次提交之间的差异文件数。即使没有未提交文件或新增提交为零，也要核对 HEAD。
+
 以下各行分别是传给 `harness_worktrees` 的独立参数示例。请替换仓库根路径和实际 ID。
 
 ```jsonl
@@ -135,7 +157,7 @@ node src/cli.ts --print-config all
 
 先用 `dry_run: true` 预览 `remove` 或 `prune`。`would_remove` 列出预计移除的 ID，`skipped_dirty` 标识受保护的工作树。批量清理必须指定 `repo_root`，仅在明确传入 `all_repos: true` 且未指定目录时才跨仓扫描。列表及预览各清单最多显示 100 项，批量清理会处理范围内全部记录，请同时核对计数和 `truncated`。
 
-Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`remove` 默认拒绝，`prune` 默认跳过并计入 `skipped_dirty_count`。目录已消失时仍须核对登记。检查并另存需要的成果后，才可传 `force: true`。**在看板确认「清理 Worktree」会强制丢弃该工作树内未保存的成果。** 强制清理仍受目录身份、Git 锁、活跃任务与残余进程风险限制。
+Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`remove` 默认拒绝，`prune` 默认跳过并计入 `skipped_dirty_count`。目录已消失时仍须核对登记。检查并另存需要的成果后，才可传 `force: true`。仅在单棵工作树预检需要强制确认时返回 `confirm_token`。手动强制清理时建议同时传回该令牌。若文件、索引或 HEAD 发生变化，请重新预检并核对成果。看板首次确认后执行预检，自动绑定该令牌。干净时按普通方式移除，存在风险时显示文件和提交情况，只有再次确认才会强制清理。强制清理仍受目录身份、Git 锁、活跃任务与残余进程风险限制。令牌比对 Git 状态和文件元数据，无法阻止外部进程在最终检查与 Git 删除之间写入。清理前请停止外部写入并备份成果。
 
 批量清理按 ID 逐条执行，不运行仓库级 `git worktree prune`。取消批量请求后，当前清理项先完成收尾。
 
@@ -150,6 +172,8 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 - **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
 - **Harness 与模型** 展开入口查看路径、版本、模型和思考强度。安装或升级 CLI 后点「刷新扫描」。
 - **会话管理** 可确认重置单条或全部绑定。全部重置包括快照中因容量限制未展示的绑定。标识已脱敏的条目不能直接按显示值重置。
+
+顶部状态条显示服务版本、模式、连接状态、最近成功刷新时间和连续失败次数。若只收到文本摘要，请核对宿主是否在 `capabilities.extensions["io.modelcontextprotocol/ui"]` 声明 `text/html;profile=mcp-app`。若提示未授权，请将 `harness_app_snapshot` 加入 MCP 白名单并重载服务。
 
 快照受字节预算限制，出现截断提示时可按任务 ID 单独查询。活动只展示 CLI 提供的近期信息。未声明 MCP Apps 能力的客户端调用 `harness_open_monitor` 会得到运行中和排队任务数、已就绪入口和会话数的文本摘要，无法调用私有快照工具。
 

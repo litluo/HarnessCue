@@ -8,7 +8,7 @@ import { harnessAdapters, harnessAdapter } from '../src/adapters/registry.ts'
 import { codexPlatformPolicy } from '../src/adapters/codex-platform-policy.ts'
 import { extractUsage } from '../src/adapters/usage.ts'
 import { reasoningOptions } from '../src/contracts/agents.ts'
-import { harnessInventory } from '../src/harnesses/index.ts'
+import { scanHarnesses, harnessInventory } from '../src/harnesses/index.ts'
 
 const opts = { ephemeral: false, model: null, effort: null }
 const samples = {
@@ -278,4 +278,31 @@ test('Codex validates effective config/read model, not the union or the cached d
   const call = await prepare('fast', 'deep')
   assert.equal(call.sessionIdentity?.model, 'deep')
   assert.ok(call.flags.includes('model_reasoning_effort=high'))
+})
+
+test('Windows sandbox diagnostics preserve probe and script restrictions on every host', async () => {
+  let probes = 0
+  const inspect = async (customPath: string, exists = true) => {
+    const [entry] = await scanHarnesses(
+      { claude: { mode: 'custom', customPath } },
+      {
+        id: 'claude',
+        platform: 'win32',
+        env: { PATH: '' },
+        home: 'C:/home',
+        file: async (path) => (exists ? { realPath: path, executable: true } : null),
+        run: async () => {
+          probes++
+          throw Object.assign(new Error(), { code: 'EPERM' })
+        }
+      }
+    )
+    assert.notEqual(entry.status, 'ready')
+    return entry.preferenceError ?? ''
+  }
+  assert.match(await inspect('C:/bin/unsafe&name.cmd'), /cmd.*特殊字符/)
+  assert.match(await inspect('C:/bin/missing.exe', false), /LOCALAPPDATA/)
+  assert.equal(probes, 0)
+  assert.match(await inspect('C:/bin/blocked.exe'), /EPERM.*管道/)
+  assert.equal(probes, 1)
 })

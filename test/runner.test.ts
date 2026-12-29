@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { setup } from './helpers.ts'
 import { Storage } from '../src/storage/index.ts'
 import { Runner } from '../src/runner/index.ts'
+import { executeTool } from '../src/mcp/tools.ts'
 import { delegation } from '../src/runner/environment.ts'
 
 test('depth guard rejects malformed and exhausted budgets', () => {
@@ -118,7 +119,7 @@ test('queue, event wait, failure, timeout, cancellation and process-tree cleanup
   const { root, cwd } = setup(t)
   const r = new Runner()
   const start = (prompt: string, timeout_sec = 0) =>
-    r.start({ harness: 'claude', cwd, prompt, timeout_sec })
+    r.start({ mode: 'write' as const, harness: 'claude', cwd, prompt, timeout_sec })
   try {
     const slow = start('slow'),
       pending = start('pending')
@@ -164,7 +165,13 @@ test('queue, event wait, failure, timeout, cancellation and process-tree cleanup
         assert.equal(rejected.status, 'failed')
         assert.match(rejected.error!, new RegExp(hanging.task_id + '.*PID ' + direct))
         assert.throws(
-          () => r.start({ harness: 'claude', cwd: join(cwd, '..', 'workspace'), prompt: 'again' }),
+          () =>
+            r.start({
+              mode: 'write' as const,
+              harness: 'claude',
+              cwd: join(cwd, '..', 'workspace'),
+              prompt: 'again'
+            }),
           /人工核实残余进程/
         )
         assert.doesNotMatch(readFileSync(join(root, 'invocations'), 'utf8'), /same-directory/)
@@ -202,11 +209,19 @@ test('queue, event wait, failure, timeout, cancellation and process-tree cleanup
     }
     const other = join(root, 'other')
     mkdirSync(other)
-    const timeout = await r.start({ harness: 'claude', cwd: other, prompt: 'hang', timeout_sec: 1 })
-      .done
+    const timeout = await r.start({
+      mode: 'write' as const,
+      harness: 'claude',
+      cwd: other,
+      prompt: 'hang',
+      timeout_sec: 1
+    }).done
     assert.match(timeout.error!, /超时/)
     if (timeout.cleanup_incomplete)
-      assert.throws(() => r.start({ harness: 'claude', cwd: other, prompt: 'again' }), /残余进程/)
+      assert.throws(
+        () => r.start({ mode: 'write' as const, harness: 'claude', cwd: other, prompt: 'again' }),
+        /残余进程/
+      )
   } finally {
     await r.close()
   }
@@ -302,12 +317,37 @@ test('unsupported workspace reads use isolated text, depth exhaustion creates no
   process.env.FIXTURE_COPILOT = '1'
   const r = new Runner()
   try {
-    const input = { harness: 'copilot' as const, cwd, prompt: 'review', mode: 'read' as const }
+    const input = {
+      harness: 'copilot' as const,
+      cwd,
+      prompt: 'review',
+      allow_fallback: true,
+      mode: 'read' as const
+    }
     process.env.HARNESSCUE_DEPTH = '1'
     assert.throws(() => r.start(input), /MAX_DEPTH/)
     assert.deepEqual(r.db.tasks(), [])
     process.env.HARNESSCUE_DEPTH = '0'
-    const result = await r.start(input).done
+    const implicit = { harness: input.harness, prompt: input.prompt, cwd }
+    assert.throws(() => r.start({ ...implicit, mode: 'read' }), /工作区只读.*allow_fallback/)
+    assert.throws(() => r.start({ ...implicit, allow_fallback: false }), /工作区只读/)
+    assert.deepEqual(r.db.tasks(), [])
+    await assert.rejects(
+      executeTool(r, 'harness_ask', { ...implicit, mode: 'read' }, r.shutdownSignal),
+      /工作区只读/
+    )
+    const ask = await executeTool(r, 'harness_ask', implicit, r.shutdownSignal)
+    assert.ok('degraded' in ask && ask.degraded && ask.effective_mode === 'text')
+    const fallback = r.start(implicit)
+    assert.equal(fallback.degraded, true)
+    assert.match(fallback.warning!, /无法直接读取目标目录/)
+    assert.equal((await fallback.done).degraded, true)
+    const job = r.start(input)
+    assert.equal(job.requested_mode, 'read')
+    assert.equal(job.effective_mode, 'text')
+    assert.equal(job.degraded, true)
+    const result = await job.done
+    assert.equal(r.db.task(job.task_id)?.degraded, true)
     assert.equal(result.status, 'succeeded', result.error)
     assert.equal(result.effective_mode, 'text')
     const reply = JSON.parse(result.reply!)
@@ -332,7 +372,8 @@ test('blocked writes cover ancestors and descendants at admission, dispatch and 
   mkdirSync(child)
   mkdirSync(sibling)
   const r = new Runner()
-  const write = (cwd: string) => r.start({ harness: 'claude', cwd, prompt: 'write' })
+  const write = (cwd: string) =>
+    r.start({ mode: 'write' as const, harness: 'claude', cwd, prompt: 'write' })
   try {
     const preparing = write(child)
     const queued = [write(root), write(child)]
@@ -358,7 +399,7 @@ test('blocked writes cover ancestors and descendants at admission, dispatch and 
 test('confirmed cancellation leaves the directory writable', async (t) => {
   const { root, cwd } = setup(t)
   const r = new Runner()
-  const input = { harness: 'claude' as const, cwd, prompt: 'hang' }
+  const input = { mode: 'write' as const, harness: 'claude' as const, cwd, prompt: 'hang' }
   const file = join(root, 'pid')
   let worker = 0
   try {

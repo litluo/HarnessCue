@@ -6,7 +6,7 @@ import { createProtocol } from '../src/mcp/protocol.ts'
 import type { Runner } from '../src/runner/index.ts'
 
 // Exercise the built SDK and click handlers through a parent-window transport.
-export async function monitorCleanup(runner: Runner, task_id: string, id: string) {
+export async function monitorCleanup(runner: Runner, task_id: string, id: string, dirty = true) {
   const rpc = createProtocol(runner)
   let requestId = 0
   async function request(method: string, params: unknown) {
@@ -89,6 +89,7 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     params: { protocolVersion: string; name: string; arguments: Record<string, string> }
   }
   let receive!: (event: unknown) => void
+  let denied = ''
   const calls: string[] = []
   const send = (message: object) =>
     receive({ source: parent, data: { jsonrpc: '2.0', ...message } })
@@ -109,11 +110,24 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
       if (msg.method === 'ui/notifications/initialized')
         setImmediate(() => send({ method: 'ui/notifications/tool-result', params: initial }))
       if (msg.method === 'tools/call') {
+        if (denied) {
+          send({
+            id: msg.id,
+            result: { isError: true, content: [{ type: 'text', text: denied }] }
+          })
+          return
+        }
         calls.push(msg.params.name)
         if (msg.params.name === 'harness_worktrees') {
           assert.equal(msg.params.arguments.action, 'remove')
           assert.equal(msg.params.arguments.worktree_id, id)
-          assert.equal(msg.params.arguments.force, true)
+          if (calls.length === 1) {
+            assert.equal(msg.params.arguments.dry_run, true)
+            assert.equal(msg.params.arguments.force, undefined)
+          } else {
+            assert.equal(msg.params.arguments.force, dirty ? true : undefined)
+            if (dirty) assert.match(msg.params.arguments.confirm_token, /^[a-f0-9]{64}$/)
+          }
         }
         void request('tools/call', msg.params).then((result) => send({ id: msg.id, result }))
       }
@@ -179,13 +193,51 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     return
   }
   await wait('清理 Worktree')
-  assert.ok(elements.main.text.includes('tracked file.txt'))
+  if (dirty) assert.ok(elements.main.text.includes('tracked file.txt'))
   assert.doesNotMatch(elements.main.text, /MOCKSECRET/)
   elements.main.find('清理 Worktree')!.onclick()
   assert.ok(elements.dialog.open)
   assert.deepEqual(calls, [])
   elements['#proceed'].onclick()
+  if (dirty) {
+    const deadline = Date.now() + 10000
+    while (!elements.dialog.open && Date.now() < deadline) await delay(15)
+    assert.ok(elements.dialog.open, elements['#notice'].text)
+    assert.match(elements.p.text, /强制清理.*未提交变更/)
+    assert.deepEqual(calls, ['harness_worktrees'])
+    elements['#proceed'].onclick()
+  }
   await wait('已清理')
   assert.equal(elements.main.find('清理 Worktree'), undefined)
-  assert.deepEqual(calls, ['harness_worktrees', 'harness_app_snapshot'])
+  assert.deepEqual(calls, ['harness_worktrees', 'harness_worktrees', 'harness_app_snapshot'])
+  assert.match(elements['#status'].text, /服务 .*完整.*已连接.*最近成功刷新.*连续失败 0/)
+  denied = 'unauthorized'
+  elements['#refresh'].onclick()
+  await delay(100)
+  assert.match(elements['#notice'].text, /未授权 harness_app_snapshot.*白名单/)
+  assert.match(elements['#status'].text, /连续失败 1/)
+  for (const reason of [
+    '工具已禁用',
+    '未授权',
+    'tool harness_app_snapshot is disabled',
+    'allowlist denied',
+    'forbidden'
+  ]) {
+    denied = reason
+    elements['#refresh'].onclick()
+    await delay(30)
+    assert.match(elements['#notice'].text, /未授权 harness_app_snapshot.*白名单/)
+  }
+  for (const reason of [
+    'harness_app_snapshot timed out',
+    'unauthorized timeout',
+    'state.sqlite permission denied',
+    'EACCES forbidden',
+    'EPERM not allowed'
+  ]) {
+    denied = reason
+    elements['#refresh'].onclick()
+    await delay(30)
+    assert.equal(elements['#notice'].text, reason)
+  }
 }

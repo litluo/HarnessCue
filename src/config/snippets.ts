@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
+import { availableTools } from '../mcp/schema.ts'
 import { appVersion } from '../contracts/tools.ts'
 import type { HarnessId } from '../contracts/agents.ts'
 
@@ -19,7 +20,7 @@ export function snippets(
 ): Record<HarnessId, Snippet> {
   const server = { command: node, args: readOnly ? [cli, '--read-only'] : [cli] }
   const servers = json({ mcpServers: { harnesscue: server } })
-  return {
+  const result: Record<HarnessId, Snippet> = {
     antigravity: {
       instructions: '将两个文件保存到同一 harnesscue 插件目录，检查后从上级目录安装。',
       files: {
@@ -39,7 +40,11 @@ export function snippets(
           '[mcp_servers.harnesscue]\ncommand = ' +
           JSON.stringify(node) +
           '\nargs = ' +
-          JSON.stringify(server.args)
+          JSON.stringify(server.args) +
+          (readOnly
+            ? '\ntool_timeout_sec = 180\nenabled_tools = ' +
+              json(availableTools(true, true).map((t) => t.name))
+            : '')
       }
     },
     claude: {
@@ -78,6 +83,12 @@ export function snippets(
       }
     }
   }
+  for (const value of Object.values(result))
+    value.instructions +=
+      ' 配置写入 → 服务可启动 → 工具已发现 → 当前会话可用（需重载 MCP 或新建会话） → 看板可用。若宿主配置工具白名单，开启看板必须同时放行私有工具 harness_app_snapshot。'
+  result.codex.instructions +=
+    ' 单独合并以下设置，已有 [features] 表时仅添加或更新键值：\n[features]\nenable_mcp_apps = true'
+  return result
 }
 
 export function printConfig(args: string[]) {

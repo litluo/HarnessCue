@@ -1,9 +1,22 @@
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { diagnoseClient } from '../src/config/doctor-client.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs'
+import {
+  realpathSync,
+  symlinkSync,
+  mkdirSync,
+  writeFileSync,
+  mkdtempSync,
+  openSync,
+  closeSync,
+  readFileSync,
+  rmSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parse as toml } from 'smol-toml'
 import { parse as yaml } from 'yaml'
 import { printConfig, snippets } from '../src/config/snippets.ts'
@@ -40,14 +53,24 @@ test('registration templates preserve spaces, apostrophes and backslashes in inj
 })
 
 test('real CLI prints all snippets, help, machine JSON and errors on invalid targets', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'hc-config-'))
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hc-config-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   function run(...args: string[]) {
     const out = join(dir, 'out'),
       err = join(dir, 'err')
     const fds = [openSync(out, 'w'), openSync(err, 'w')]
     try {
-      const child = spawnSync(process.execPath, ['src/cli.ts', ...args], {
+      const child = spawnSync(process.execPath, [resolve('src/cli.ts'), ...args], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          CODEX_HOME: dir,
+          DSH_HOME: dir,
+          HOME: dir,
+          USERPROFILE: dir,
+          COPILOT_HOME: dir,
+          CLAUDE_CONFIG_DIR: dir
+        },
         stdio: ['ignore', ...fds],
         windowsHide: true,
         timeout: 5000
@@ -69,15 +92,108 @@ test('real CLI prints all snippets, help, machine JSON and errors on invalid tar
   assert.deepEqual(JSON.parse(config.claude.files['.mcp.json']).mcpServers.harnesscue.args, [
     resolve('src/cli.ts')
   ])
+  for (const [client, subdir, file] of [
+    ['claude', '', '.claude.json'],
+    ['antigravity', '.gemini/antigravity', 'mcp_config.json'],
+    ['copilot', '', 'mcp-config.json'],
+    ['dsh', 'profiles/desktop', 'cordis.patch.yml']
+  ]) {
+    mkdirSync(join(dir, subdir), { recursive: true })
+    const template = config[client]
+    assert.match(template.instructions, /重载 MCP 或新建会话.*harness_app_snapshot/)
+    writeFileSync(join(dir, subdir, file), template.files[client === 'claude' ? '.mcp.json' : file])
+    const result = run('--doctor', '--client', client)
+    assert.match(result.out, /\[PASS\] registration/)
+    assert.match(result.out, /\[WARN\] readOnly/)
+    assert.doesNotMatch(result.out, /\[FAIL\]/)
+  }
+  const dsh = join(dir, 'profiles/desktop/cordis.patch.yml')
+  writeFileSync(dsh, '- secret: !unknown MOCK_SECRET_DO_NOT_PRINT')
+  for (const flags of [[], ['--json']]) {
+    const report = run('--doctor', '--client', 'dsh', ...flags)
+    assert.equal(report.status, 0)
+    assert.doesNotMatch(report.out + report.err, /MOCK_SECRET_DO_NOT_PRINT|YAMLWarning/)
+    assert.match(report.out, /WARN/)
+  }
+  writeFileSync(
+    dsh,
+    config.dsh.files['cordis.patch.yml'].replace(
+      'id: mcp-harnesscue',
+      'id: mcp-harnesscue\n      disabled: true'
+    )
+  )
+  assert.match(run('--doctor', '--client', 'dsh').out, /\[FAIL\] registration/)
+  writeFileSync(
+    dsh,
+    config.dsh.files['cordis.patch.yml'] + '\n- id: mcp-harnesscue\n  disabled: true\n'
+  )
+  assert.match(run('--doctor', '--client', 'dsh').out, /\[FAIL\] registration/)
+  const claude = join(dir, '.claude.json')
+  const server = { command: process.execPath, args: [resolve('src/cli.ts')] }
+  const project = (entry: object) =>
+    writeFileSync(
+      claude,
+      JSON.stringify({ projects: { [dir]: { mcpServers: { harnesscue: entry } } } })
+    )
+  project(server)
+  assert.match(run('--doctor', '--client', 'claude').out, /\[PASS\] registration/)
+  const projectFile = join(dir, '.mcp.json')
+  writeFileSync(projectFile, JSON.stringify({ mcpServers: { harnesscue: server } }))
+  assert.doesNotMatch(run('--doctor', '--client', 'claude').out, /冲突/)
+  writeFileSync(
+    claude,
+    JSON.stringify({
+      projects: { [dir]: { mcpServers: { harnesscue: server } } },
+      mcpServers: { harnesscue: { ...server, args: [...server.args, '--read-only'] } }
+    })
+  )
+  assert.match(run('--doctor', '--client', 'claude').out, /\[WARN\] scope.*冲突/)
+  rmSync(projectFile)
+  project({
+    ...server,
+    args: [...server.args, '--doctor'],
+    env: { HARNESSCUE_APP_HTML: join(dir, 'missing') }
+  })
+  assert.match(run('--doctor', '--client', 'claude').out, /\[FAIL\] arguments[\s\S]*\[FAIL\] html/)
+  project({ ...server, args: [claude] })
+  assert.match(run('--doctor', '--client', 'claude').out, /\[FAIL\] entry/)
+  project({ command: '//server/share/node', args: ['\\\\?\\C:\\cli.ts'] })
+  assert.match(run('--doctor', '--client', 'claude').out, /\[FAIL\] command[\s\S]*\[FAIL\] entry/)
+  rmSync(claude)
+  if (process.platform === 'win32') symlinkSync(join(dir, 'profiles'), claude, 'junction')
+  else symlinkSync(dsh, claude)
+  assert.match(run('--doctor', '--client', 'claude').out, /\[WARN\] config/)
   const readOnly = run('--print-config', 'codex', '--read-only', '--json')
   assert.equal(readOnly.status, 0, readOnly.err)
   const snippet = JSON.parse(readOnly.out).codex.files['config.toml']
   assert.deepEqual(structuredClone(toml(snippet).mcp_servers), {
-    harnesscue: { command: process.execPath, args: [resolve('src/cli.ts'), '--read-only'] }
+    harnesscue: {
+      command: process.execPath,
+      args: [resolve('src/cli.ts'), '--read-only'],
+      tool_timeout_sec: 180,
+      enabled_tools: [
+        'harness_open_monitor',
+        'harness_app_snapshot',
+        'harness_list',
+        'harness_ask',
+        'harness_start',
+        'harness_status',
+        'harness_cancel',
+        'harness_sessions'
+      ]
+    }
   })
   assert.match(run('--print-config', 'codex', '--read-only').out, /--read-only/)
   const text = run('--print-config').out
   for (const name of Object.keys(config)) assert.ok(text.includes('## ' + name))
+  const file = join(dir, 'config.toml')
+  assert.match(run('--doctor', '--client', 'codex').out, /\[FAIL\] registration/)
+  writeFileSync(file, snippet + '\n[features]\nenable_mcp_apps = true')
+  const report = JSON.parse(run('--doctor', '--client', 'codex', '--json').out)
+  assert.ok(report.checks.every((c: { status: string }) => ['PASS', 'INFO'].includes(c.status)))
+  assert.equal(readFileSync(file, 'utf8'), snippet + '\n[features]\nenable_mcp_apps = true')
+  writeFileSync(file, snippet.replace('harness_app_snapshot', 'other'))
+  assert.match(run('--doctor', '--client', 'codex').out, /\[WARN\] tools.*harness_app_snapshot/)
   assert.match(run('--help').out, /--print-config/)
   const bad = run('--print-config', 'invalid', '--json')
   assert.equal(bad.status, 2)
@@ -121,4 +237,77 @@ test('PowerShell parser preserves ASCII and Unicode apostrophes in both argument
     }
   )
   assert.equal(parsed.status, 0, parsed.error?.message)
+})
+
+test('client diagnostics reject remote roots and device names before filesystem calls', async (t) => {
+  const original = process.env.CODEX_HOME
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hc-path-')))
+  const touched: string[] = []
+  try {
+    for (const name of ['statSync', 'accessSync', 'lstatSync', 'openSync'] as const) {
+      const native = fs[name]
+      t.mock.method(
+        fs,
+        name,
+        new Proxy(native, {
+          apply(fn, self, args) {
+            if (
+              typeof args[0] === 'string' &&
+              (/^[\\/]{2}/.test(args[0]) || args[0].includes('hc-remote.invalid'))
+            ) {
+              touched.push(name)
+              throw new Error('unexpected remote lookup')
+            }
+            return Reflect.apply(fn, self, args)
+          }
+        })
+      )
+    }
+    syncBuiltinESMExports()
+    for (const path of [
+      '//hc-remote.invalid/share',
+      '\\\\hc-remote.invalid\\share',
+      '\\\\?\\C:\\node.exe',
+      '\\\\.\\pipe\\node'
+    ]) {
+      process.env.CODEX_HOME = path
+      assert.ok(
+        (await diagnoseClient('codex')).checks.some((c) => c.id === 'config' && c.status === 'WARN')
+      )
+      process.env.CODEX_HOME = dir
+      writeFileSync(join(dir, 'config.toml'), snippets(path, path).codex.files['config.toml'])
+      const { checks } = await diagnoseClient('codex')
+      for (const id of ['entry', 'command'])
+        assert.ok(checks.some((c) => c.id === id && c.status === 'FAIL'))
+    }
+    const link = join(dir, 'local-link')
+    symlinkSync(dirname(process.execPath), link, process.platform === 'win32' ? 'junction' : 'dir')
+    const binary = join(link, basename(process.execPath))
+    writeFileSync(
+      join(dir, 'config.toml'),
+      snippets(resolve('src/cli.ts'), binary).codex.files['config.toml']
+    )
+    const commandStatus = async () =>
+      (await diagnoseClient('codex')).checks.find((c) => c.id === 'command')!.status
+    assert.equal(await commandStatus(), 'PASS')
+    const readlink = fs.readlinkSync
+    t.mock.method(
+      fs,
+      'readlinkSync',
+      new Proxy(readlink, {
+        apply(fn, self, args) {
+          return args[0] === link ? '//hc-remote.invalid/share' : Reflect.apply(fn, self, args)
+        }
+      })
+    )
+    syncBuiltinESMExports()
+    assert.equal(await commandStatus(), 'FAIL')
+    assert.deepEqual(touched, [])
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    if (original === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = original
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

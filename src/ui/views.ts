@@ -1,5 +1,5 @@
 import { harnessNames } from '../contracts/agents.ts'
-import type { MonitorSession, Snapshot, Task } from '../contracts/tools.ts'
+import type { WorktreeSummary, MonitorSession, Snapshot, Task } from '../contracts/tools.ts'
 
 const labels: Record<string, string> = {
   queued: '排队中',
@@ -65,6 +65,26 @@ function viewSection(data: Snapshot) {
   return section
 }
 
+export function treeRisk(tree?: WorktreeSummary) {
+  if (!tree) return '无法确认当前 HEAD 和文件状态，请人工核查'
+  if (tree.state_unverified)
+    return tree.state_unverified + '，HEAD ' + (tree.head_commit ?? '未知') + '，请人工核查'
+  if (!tree.head_commit)
+    return 'HEAD 未知，记录的未提交变更 ' + tree.changed_files_total + ' 项，请人工核查'
+  const moved = tree.head_commit !== tree.base_commit
+  return (
+    (moved
+      ? 'HEAD 已偏离基线，新增提交 ' +
+        (tree.commits_ahead ?? '未知') +
+        ' 个，相对基线变更 ' +
+        (tree.base_diff_files_total ?? '未知') +
+        ' 项。'
+      : '') +
+    '未提交变更 ' +
+    tree.changed_files_total +
+    ' 项（含未跟踪文件）'
+  )
+}
 function worktreePanel(task: Task, remove?: (id: string) => void) {
   const tree = task.worktree!
   const panel = el('section', 'worktree')
@@ -73,14 +93,26 @@ function worktreePanel(task: Task, remove?: (id: string) => void) {
   ]
   const title = row(
     el('strong', '', 'Worktree · ' + state),
-    el('code', '', '基线 ' + tree.base_commit.slice(0, 10))
+    el('code', 'path', '基线 ' + tree.base_commit)
   )
-  panel.append(title, el('p', 'path', tree.worktree_path))
+  panel.append(
+    title,
+    el('code', 'path', 'HEAD ' + (tree.head_commit ?? '暂不可用')),
+    el('p', 'path', tree.worktree_path)
+  )
   if (tree.error) panel.append(el('p', 'error', tree.error))
   if (task.cleanup_incomplete)
     panel.append(el('p', 'warning', '进程清理未确认，已阻止重叠写入和自动清理。'))
   if (tree.status !== 'active') {
-    panel.append(el('p', 'meta', '变更文件 ' + tree.changed_files_total + ' 项'))
+    panel.append(
+      el(
+        'p',
+        tree.head_commit !== tree.base_commit || tree.changed_files_total ? 'warning' : 'meta',
+        treeRisk(tree)
+      )
+    )
+    if (tree.status === 'retained')
+      panel.append(el('p', 'meta', '清理前请保存文件并保留所需提交。强制清理会丢弃工作树成果。'))
     if (tree.changed_files.length) {
       const files = el('ul')
       for (const name of tree.changed_files) files.append(el('li', 'path', name))

@@ -6,11 +6,12 @@ import {
 } from '@modelcontextprotocol/ext-apps'
 import {
   appVersion,
+  type WorktreeResult,
   type MonitorSession,
   type MonitorTab,
   type Snapshot
 } from '../contracts/tools.ts'
-import { active, harnesses, sessions, tasks } from './views.ts'
+import { treeRisk, active, harnesses, sessions, tasks } from './views.ts'
 
 const app = new App({ name: 'HarnessCue Monitor', version: appVersion })
 const view = document.querySelector('main')!
@@ -27,7 +28,8 @@ let connected = false,
   busy = false,
   stopped = false,
   timer: number | undefined
-let lastUpdate = '',
+let failures = 0,
+  lastUpdate = '',
   revision = 0
 
 function theme(ctx?: Partial<McpUiHostContext>) {
@@ -54,7 +56,11 @@ function schedule() {
         : '空闲 · 每 30 秒更新'
   status.textContent = [
     state,
-    lastUpdate && '更新于 ' + lastUpdate,
+    '服务 ' + (data?.serverVersion ?? '—'),
+    data ? (data.readOnly ? '只读' : '完整') : '模式待确认',
+    connected && !stopped ? '已连接' : '未连接',
+    '最近成功刷新 ' + (lastUpdate || '—'),
+    '连续失败 ' + failures + ' 次',
     data?.truncated && '快照已截断'
   ]
     .filter(Boolean)
@@ -90,12 +96,40 @@ function cancel(task_id: string) {
   )
 }
 function removeTree(worktree_id: string) {
-  confirmAction(
-    '清理 ' +
-      worktree_id +
-      '？将永久丢弃此 Worktree 内的未保存改动、未跟踪文件和未保留的提交，请先保存需要的内容。',
-    () => void refresh('harness_worktrees', { action: 'remove', worktree_id, force: true })
-  )
+  const args = { action: 'remove', worktree_id }
+  confirmAction('确认检查并清理 ' + worktree_id + '？仅自动移除干净的工作树。', async () => {
+    if (!connected || busy || stopped) return
+    const current = revision
+    busy = true
+    message()
+    schedule()
+    let result: WorktreeResult
+    try {
+      result = await call('harness_worktrees', { ...args, dry_run: true })
+    } catch (error) {
+      fail(error)
+      return
+    } finally {
+      busy = false
+      schedule()
+    }
+    if (stopped || current !== revision) return
+    if (result?.skipped_dirty?.includes(worktree_id)) {
+      const confirm_token = result.confirm_token
+      if (!confirm_token) return message('预检缺少状态令牌，已停止清理。请重新预检。')
+      const tree = result.worktrees?.find((item) => item.worktree_id === worktree_id)
+      confirmAction(
+        '强制清理 ' +
+          worktree_id +
+          '？' +
+          treeRisk(tree) +
+          '。预检发现风险，可能另有忽略文件或索引异常。将永久丢弃未保存文件和未保留的提交。确认已备份并强制移除？',
+        () => void refresh('harness_worktrees', { ...args, force: true, confirm_token })
+      )
+    } else if (result?.would_remove?.includes(worktree_id) && !result.skipped_dirty?.length)
+      await refresh('harness_worktrees', args)
+    else message('预检未确认可清理，请刷新后重试。')
+  })
 }
 function render() {
   for (const node of tabs) node.setAttribute('aria-pressed', String(node.dataset.tab === tab))
@@ -144,6 +178,7 @@ function accept(value: unknown) {
     !Array.isArray(result.sessions)
   )
     throw new Error('未收到有效的结构化快照。')
+  failures = 0
   data = result
   lastUpdate = new Date().toLocaleTimeString()
   render()
@@ -174,10 +209,25 @@ async function refresh(
     const snapshot = await call('harness_app_snapshot', {
       ...(selected ? { task_id: selected } : {}),
       ...(action === 'scan' ? { refresh_harnesses: true } : {})
+    }).catch((error) => {
+      const reason = String(error)
+      if (
+        !/timed out|timeout|超时|sqlite|EACCES|EPERM|EIO/i.test(reason) &&
+        /未授权|已禁用|白名单|(?:tool|harness_app_snapshot).*disabled|not allowed|unauthorized|forbidden|allowlist/i.test(
+          reason
+        )
+      )
+        throw new Error(
+          '当前宿主未授权 harness_app_snapshot，请将该工具加入 MCP 白名单并重载服务。'
+        )
+      throw error
     })
     if (!stopped && current === revision) accept(snapshot)
   } catch (error) {
-    fail(error)
+    if (current === revision && !stopped) {
+      failures++
+      fail(error)
+    }
   } finally {
     busy = false
     schedule()
@@ -248,4 +298,5 @@ async function connect() {
     timer = window.setTimeout(() => void refresh(), 500)
   }
 }
+schedule()
 void connect().catch(fail)

@@ -8,8 +8,44 @@ import type { Task, Session, SessionFilter } from '../contracts/tools.ts'
 
 import { inactive, registerOwner, retireOwner } from './owner.ts'
 import { acquire, release, matching, type Lease } from './sessions.ts'
-import { safeTask, statusBudget } from './tasks.ts'
+import { boundedTasks, safeTask, statusBudget } from './tasks.ts'
 
+// Count Unicode code points without expanding a multi-MiB snapshot into an array.
+export function replyPage(
+  task: Task,
+  offset = 0,
+  length = 16384,
+  budget = statusBudget - 1024
+): Task {
+  let total = 0
+  const chars: string[] = []
+  for (const char of task.reply ?? '') {
+    if (total >= offset && chars.length < length) chars.push(char)
+    total++
+  }
+  // Reserve room for truncated metadata and at least one escaped code point before trimming activity.
+  const [page] = boundedTasks(
+    [{ ...task, reply: '', reply_offset: offset, reply_total_chars: total, reply_has_more: false }],
+    1,
+    budget - 64
+  )
+  // Account for the JSON text block and outer RPC escaping, including the metadata.
+  const fits = (reply: string) =>
+    Buffer.byteLength(JSON.stringify(JSON.stringify({ ...page, reply, truncated: true }))) <= budget
+  if (chars.length && !fits(chars[0])) throw new DomainError('回复预算不足，请缩短请求 ID。')
+  let low = 0,
+    high = chars.length
+  if (fits(chars.join(''))) low = high
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(chars.slice(0, mid).join(''))) low = mid
+    else high = mid - 1
+  }
+  page.reply = chars.slice(0, low).join('')
+  page.reply_has_more = offset + low < total
+  if (low < chars.length) page.truncated = true
+  return page
+}
 export function dataDir() {
   return (
     process.env.HARNESSCUE_DATA_DIR ||

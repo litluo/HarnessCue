@@ -13,7 +13,7 @@ import { isEffortId, isModelId } from '../harnesses/models.ts'
 import type { HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
 import type { Task, Start, Inputs, SessionFilter, WorktreeResult } from '../contracts/tools.ts'
-import { Storage } from '../storage/index.ts'
+import { Storage, replyPage } from '../storage/index.ts'
 import {
   codexTransport,
   concurrency,
@@ -110,7 +110,7 @@ export class Runner {
     this.shutdownSignal.throwIfAborted()
     signal?.throwIfAborted()
     const { harness, model, effort, session_key } = input
-    const mode = input.mode ?? (this.readOnly ? (input.cwd ? 'read' : 'text') : 'write')
+    const mode = input.mode ?? (input.cwd ? 'read' : 'text')
     if (this.readOnly && ((mode !== 'read' && mode !== 'text') || input.isolation === 'worktree'))
       throw new DomainError('只读服务禁止写入和 Worktree 隔离。')
     if (mode === 'write') this.db.reconcileDeadOwners()
@@ -136,6 +136,23 @@ export class Runner {
       throw new DomainError(harness + ' 当前入口不支持显式 effort。')
     if (mode === 'write' && !capabilities.supportsWrite)
       throw new DomainError(capabilities.sessionNote)
+    const degraded = mode === 'read' && !capabilities.supportsWorkspaceRead
+    const allowFallback =
+      input.allow_fallback === true ||
+      (input.mode === undefined && input.allow_fallback === undefined)
+    if (degraded && !allowFallback)
+      throw new DomainError(
+        harness +
+          ' 不支持工作区只读。请省略 mode 或显式传 mode: "text" 或 allow_fallback: true，并随 prompt 提供必要源码片段。'
+      )
+    const fallback = degraded
+      ? {
+          degraded: true as const,
+          warning:
+            harness +
+            ' 不支持工作区只读，已降级为 text，无法直接读取目标目录。请随 prompt 提供必要源码片段。'
+        }
+      : {}
     const lock =
       session_key && (appServer || !input.ephemeral) && capabilities.supportsSessionResume
         ? JSON.stringify([harness, cwd, session_key])
@@ -173,7 +190,8 @@ export class Runner {
       cwd,
       model,
       effort,
-      effective_mode: mode === 'read' && !capabilities.supportsWorkspaceRead ? 'text' : mode,
+      ...fallback,
+      effective_mode: degraded ? 'text' : mode,
       activity: []
     }
     this.db.save(task, plan ? join(plan.summary.worktree_path, plan.subpath) : undefined)
@@ -197,7 +215,13 @@ export class Runner {
     signal?.addEventListener('abort', abort, { once: true })
     void done.then(() => signal?.removeEventListener('abort', abort))
     this.pump()
-    return { task_id: task.task_id, done }
+    return {
+      task_id: task.task_id,
+      requested_mode: mode,
+      effective_mode: task.effective_mode,
+      ...fallback,
+      done
+    }
   }
   private pump() {
     if (this.shutdownSignal.aborted) return
@@ -466,13 +490,23 @@ export class Runner {
     return pending
   }
   private async manage(
-    { action, repo_root, worktree_id, dry_run, force, all_repos }: Inputs['harness_worktrees'],
+    {
+      action,
+      repo_root,
+      worktree_id,
+      dry_run,
+      force,
+      confirm_token,
+      all_repos
+    }: Inputs['harness_worktrees'],
     signal: AbortSignal
   ): Promise<WorktreeResult> {
     signal.throwIfAborted()
     if (action === 'prune' && repo_root === undefined && all_repos !== true)
       throw new DomainError('prune 必须指定 repo_root，跨仓清理须显式传入 all_repos: true。')
-    const options = { dry_run, force }
+    if (confirm_token !== undefined && (action !== 'remove' || force !== true || dry_run))
+      throw new DomainError('confirm_token 仅限强制移除。')
+    const options = { dry_run, force, confirm_token }
     const repo = repo_root === undefined ? undefined : directory(repo_root)
     const store = this.db.worktrees
     const blocked = (path: string) => this.writeBlockReason(path)
@@ -481,9 +515,13 @@ export class Runner {
       if (!row || (repo && row.summary.repo_root !== repo))
         throw new DomainError('找不到对应的托管工作树。')
       const existed = row.state !== 'removed'
-      const saved = await removeWorktree(store, row, blocked, signal, options)
+      const saved = await removeWorktree(store, row, blocked, signal, {
+        ...options,
+        refreshSummary: true
+      })
       if (dry_run)
         return {
+          confirm_token: row.confirmToken,
           worktrees: [managed(row)],
           dry_run: true,
           removed: 0,
@@ -565,9 +603,9 @@ export class Runner {
     if (this.readOnly) throw new DomainError('只读服务禁止重置会话。')
     return this.db.reset(filter)
   }
-  private storedTask(id: string) {
+  private storedTask(id: string, brief = true) {
     const pending = this.unsaved.get(id)
-    return pending ? pendingCopy(pending) : this.db.task(id, true)
+    return pending ? pendingCopy(pending) : this.db.task(id, brief)
   }
   monitorCounts() {
     const { running, queued, sessions } = this.db.monitorCounts([...this.unsaved.keys()])
@@ -585,10 +623,10 @@ export class Runner {
       throw new DomainError('任务归属其他服务实例，请从启动该任务的宿主取消。')
     return boundedTasks([task], 1)[0]
   }
-  private *snapshots(ids: string[], includeActivity = false) {
+  private *snapshots(ids: string[], includeActivity = false, brief = true) {
     for (const id of ids) {
       const live = this.jobs.get(id)?.task
-      const task = live ? safeTask(live) : this.storedTask(id)
+      const task = live ? safeTask(live) : this.storedTask(id, brief)
       if (!task) continue
       const duration_ms = task.finished_at
         ? task.duration_ms
@@ -596,8 +634,15 @@ export class Runner {
       yield { ...task, duration_ms, activity: includeActivity ? task.activity : undefined }
     }
   }
-  async waitForTasks(options: Inputs['harness_status'], signal = this.shutdownSignal) {
+  async waitForTasks(
+    options: Inputs['harness_status'],
+    signal = this.shutdownSignal,
+    budget?: number
+  ) {
     const { task_id, task_ids, include_activity, wait_ms = 0, limit } = options
+    const paging = options.reply_offset !== undefined || options.reply_length !== undefined
+    if (paging && (!task_id || task_ids || limit !== undefined))
+      throw new DomainError('分段读取仅支持单个 task_id。')
     const ids =
       task_id !== undefined || task_ids !== undefined
         ? [...new Set([...(task_id !== undefined ? [task_id] : []), ...(task_ids ?? [])])]
@@ -654,9 +699,14 @@ export class Runner {
         signal.addEventListener('abort', finish, { once: true })
       })
     }
+    if (paging && task_id) {
+      const [task] = this.snapshots([task_id], include_activity, false)
+      return task ? [replyPage(task, options.reply_offset, options.reply_length, budget)] : []
+    }
     return boundedTasks(
       this.snapshots(ids ?? rows.map((row) => row.id), include_activity),
-      rows.length
+      rows.length,
+      budget
     )
   }
   async close() {

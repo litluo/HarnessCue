@@ -16,11 +16,14 @@
 - **外部依赖**：尽量保持极简，仅保留解析各 Harness 本机配置文件所需的轻量依赖（如 `smol-toml` 与 `yaml`），MCP 协议层保持零外部框架依赖。
 - **传输协议**：使用标准 `stdio` 传输（兼容 MCP `2025-03-26` 与 `2024-11-05`，支持 `notifications/cancelled` 请求取消），由宿主客户端直接拉起并管理生命周期。支持 MCP Apps 的宿主可加载内嵌看板。
 
+GitHub Actions 在面向 `main`、`dev` 的推送及所有拉取请求上执行冻结安装、`pnpm check` 和 `pnpm test`，覆盖 Ubuntu、macOS 和 Windows。
+
 ## 源码布局
 
 ```text
 src/
 ├── cli.ts                  # CLI 入口（stdio MCP 服务、--doctor 诊断、配置片段生成）
+├── config/                 # 客户端配置生成与只读注册诊断
 ├── contracts/              # Harness 能力、工具入参/出参、任务与会话类型契约
 ├── adapters/               # 5 家 Harness 适配器（codex / claude / dsh / antigravity / copilot）
 │   ├── registry.ts         # 适配器注册表
@@ -42,6 +45,10 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 
 各家 Harness 的探测路径、版本解析、模型目录、思考强度参数、流式 JSON 解析、原生会话 ID 提取与防递归启动参数全部收口在 `src/adapters/` 内，对外暴露统一 `HarnessAdapter` 接口。通过共享的契约测试套件校验各适配器在正常输出、超时、取消、缺失会话与异常退出时的行为一致性。
 
+MCP Schema 将异步写入限定为显式 `mode: "write"` 和 `cwd`。Runner 统一解析 `harness_ask` 和 `harness_start` 的默认模式，保留参数是否省略的信息。显式 `read` 需要授权才可降级，隐式 `read` 默认兼容降级。任务记录和启动回执共享实际模式与告警。
+
+`--doctor --client` 仅读取本机配置、检查文件和看板资源，不启动注册命令。看板快照携带 `serverVersion`。宿主未声明 Apps 能力时仅返回文本诊断，已连接但快照工具未获授权时由看板提示白名单设置。
+
 ### 2. 双层防递归隔离
 
 1. **子代理侧禁外呼 MCP**：沿用各 Harness 的原生禁用手段（如 Codex 离线 `config/read` 逐项禁用已配置 MCP、Claude Code `--strict-mcp-config`、DSH 隔离临时 `DSH_HOME`、Antigravity `--disable-slash-commands --settings`、Copilot `--deny-tool=*`）。
@@ -51,6 +58,8 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 
 - 异步任务（`harness_start` / `harness_status` / `harness_cancel`）与跨轮会话映射（`session_key → nativeSessionId`）落盘至本机轻量 SQLite（默认位于用户数据目录或 `HARNESSCUE_DATA_DIR`）。
 - 进程优雅退出或收到取消信号时，统一终止活动子进程树并将未完成任务标记为已中断，避免 Windows 下残留孤儿进程。
+
+普通状态查询优先读取 SQLite 的 `preview`。仅单查提供 `reply_offset` 或 `reply_length` 时读取完整 `snapshot`，先脱敏，再按 Unicode 码点切片。分页计算包含 JSON 文本转义开销，按 512 KiB 预算缩短回复，按实际返回量判断是否还有后续内容。
 
 默认 `inplace` 写任务以规范化的 `effective_cwd` 判定目录重叠。相同目录或父子目录在同一 Runner 内排队串行，调度器可跳过等待项运行其他目录的任务。准入和转为 `running` 时都在 SQLite `BEGIN IMMEDIATE` 事务内检查其他宿主的运行中写任务，冲突即拒绝。只读任务不占写目录，同仓独立 Worktree 可并行。
 
@@ -62,9 +71,9 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 
 1. **入队前**由 `runner/worktree.ts` 解析调用目录、仓库根和当前 `HEAD`，保存子路径和不可变基线。外置根默认是系统临时目录下的 `harnesscue-worktrees`，可用 `HARNESSCUE_WORKTREE_ROOT` 指定。拒绝文件系统根、与仓库双向包含的目录及链接重定向。
 2. **取得并发槽位后**先向 SQLite 的 `worktrees` 登记任务、实例、目录和基线，再通过 `git worktree add --detach` 创建独立检出。目录不包含主仓未提交的变化。目录探测、适配器预检和模型执行使用映射后的子路径。排队取消不创建目录，模型进程未启动的准备失败会尝试回收。
-3. **任务结束时**在独立检出内读取 `git status --porcelain=v1 -z` 和 `git diff --numstat -z HEAD`，对完整路径脱敏后再格式化并裁剪统计。任务和工作树终态在同一短事务提交，共用失败重试和退避补写。Git 进程采用非交互环境，禁用可选锁和仓库钩子。默认使用内存管道。Windows 拒绝建立管道时，仅允许在已核实位于仓库外的私有目录中重定向输出。异步命令支持取消、超时和整树终止。
+3. **任务结束时**在独立检出内读取 `git status --porcelain=v1 -z` 和 `git diff --numstat -z HEAD`，对完整路径脱敏后再格式化并裁剪统计。另取完整 HEAD，按固定的基线与 HEAD 哈希用 `rev-list --count` 和 `diff --name-only -z` 统计新增提交与净变更文件数。任务和工作树终态在同一短事务提交，共用失败重试和退避补写。Git 进程采用非交互环境，禁用可选锁和仓库钩子。默认使用内存管道。Windows 拒绝建立管道时，仅允许在已核实位于仓库外的私有目录中重定向输出。异步命令支持取消、超时和整树终止。
 4. **跨宿主互斥**使用 `tasks.effective_cwd` 登记实际写入目录。写入准入与清理占位各自使用 `BEGIN IMMEDIATE`，检查目录双向包含后再写入。清理期间持有 `removing` 登记，不跨 Git 命令持有数据库事务。整树退出未确认时，持久化风险会阻断所有共享宿主的重叠写入及清理。
-5. **管理与恢复**通过 `harness_worktrees` 执行 `list`、`remove`、`prune`。逐条核对外置根、原目录身份、Git 工作树列表、锁和管理目录反向指针，只移除指定登记。`prune` 必须指定 `repo_root` 或 `all_repos: true`。`dry_run` 只预览。实际移除前重新读取 Git 状态和 HEAD。存在未提交改动、未跟踪文件或 HEAD 偏移时，默认拒绝单删、批量跳过，只有明确的 `force: true` 才允许丢弃成果。批量操作按游标分批并在每次占位前检查请求取消。失效宿主遗留的非终态工作树保留已有摘要，标记为需人工核实，不自动删除。详见[使用指南](../guide/user-guide.md)。
+5. **管理与恢复**通过 `harness_worktrees` 执行 `list`、`remove`、`prune`。逐条核对外置根、原目录身份、Git 工作树列表、锁和管理目录反向指针，只移除指定登记。`prune` 必须指定 `repo_root` 或 `all_repos: true`。`dry_run` 只预览。看板单删先预检，对有风险的现存目录刷新摘要，二次确认后才传 `force: true`。实际移除前重新读取 Git 状态和 HEAD。存在未提交改动、未跟踪文件或 HEAD 偏移时，默认拒绝单删、批量跳过，只有明确的 `force: true` 才允许丢弃成果。批量操作按游标分批并在每次占位前检查请求取消。失效宿主遗留的非终态工作树保留已有摘要，标记为需人工核实，不自动删除。详见[使用指南](../guide/user-guide.md)。
 
 管理器只负责独立检出、状态读取和显式清理。**不执行 `git commit`、`git merge`、`git rebase` 或 `git push`，不切换主仓分支，不写主仓索引和工作区文件。** Git 的工作树登记元数据由 Git 自身维护。独立检出共享 Git 对象库和引用，不提供操作系统级安全边界。
 

@@ -49,7 +49,7 @@ test('overlapping writes queue locally, reject remote writers and leave unrelate
   env(t, 'HARNESSCUE_MAX_CONCURRENCY', '4')
   const a = new Runner(),
     b = new Runner()
-  const input = { harness: 'claude' as const, prompt: 'slow', cwd }
+  const input = { mode: 'write' as const, harness: 'claude' as const, prompt: 'slow', cwd }
   try {
     const first = a.start(input),
       second = a.start({ ...input, cwd: child }),
@@ -89,12 +89,28 @@ test('prune scope, dry runs, tracked, untracked and detached HEAD safeguards', a
       newFile = await make(),
       moved = await make(),
       clean = await make()
+    const cleanPlan = await r.worktrees({
+      action: 'remove',
+      dry_run: true,
+      worktree_id: clean.worktree_id
+    })
+    assert.deepEqual(cleanPlan.would_remove, [clean.worktree_id])
+    assert.equal(cleanPlan.confirm_token, undefined)
     writeFileSync(join(tracked.worktree_path, 'staged.txt'), 'modified')
     writeFileSync(join(newFile.worktree_path, 'untracked'), 'new')
     const object = join(root, 'fixture-object')
-    writeFileSync(object, readFileSync(object, 'utf8') + 'alternate\n')
+    // Use an alternate synthetic object with the fixture's staged change.
+    const tree = await run('write-tree')
+    writeFileSync(
+      object,
+      readFileSync(object, 'utf8').replace(
+        /^tree .+/,
+        'tree ' + tree + '\nparent ' + moved.base_commit
+      ) + 'alternate\n'
+    )
     const alternate = await run('hash-object', '-t', 'commit', '-w', object)
     await git(moved.worktree_path, ['update-ref', 'HEAD', alternate])
+    await git(moved.worktree_path, ['read-tree', '-u', '--reset', alternate])
     assert.equal((await git(moved.worktree_path, ['status', '--porcelain'])).text, '')
     const dirty = [tracked, newFile, moved].map((tree) => tree.worktree_id)
     const prune = { action: 'prune' as const, repo_root: repo }
@@ -104,7 +120,15 @@ test('prune scope, dry runs, tracked, untracked and detached HEAD safeguards', a
     assert.ok(existsSync(clean.worktree_path))
     for (const worktree_id of dirty) {
       const args = { action: 'remove' as const, worktree_id }
-      assert.deepEqual((await r.worktrees({ ...args, dry_run: true })).skipped_dirty, [worktree_id])
+      const preflight = await r.worktrees({ ...args, dry_run: true })
+      assert.deepEqual(preflight.skipped_dirty, [worktree_id])
+      const [current] = preflight.worktrees
+      if (worktree_id === moved.worktree_id) {
+        assert.equal(current.head_commit, alternate)
+        assert.equal(current.commits_ahead, 1)
+        assert.equal(current.base_diff_files_total, 1)
+        assert.equal(current.changed_files_total, 0)
+      } else assert.equal(current.changed_files_total, 1)
       await assert.rejects(r.worktrees(args), /未保存.*force/)
       assert.equal(r.db.worktrees.get(worktree_id)?.state, 'retained')
     }
@@ -201,7 +225,8 @@ test('local risk CLI previews without recovery and unlocks only inactive termina
     const r = new Runner()
     try {
       assert.equal(
-        (await r.start({ harness: 'claude', cwd, prompt: 'ok' }).done).status,
+        (await r.start({ mode: 'write' as const, harness: 'claude', cwd, prompt: 'ok' }).done)
+          .status,
         'succeeded'
       )
     } finally {
@@ -307,7 +332,11 @@ test('missing checkouts preserve moved HEAD, staged changes and unverifiable ind
     const prune = { action: 'prune' as const, repo_root: repo }
     for (const worktree_id of ids) {
       const args = { action: 'remove' as const, worktree_id }
-      assert.deepEqual((await r.worktrees({ ...args, dry_run: true })).skipped_dirty, [worktree_id])
+      const preflight = await r.worktrees({ ...args, dry_run: true })
+      assert.deepEqual(preflight.skipped_dirty, [worktree_id])
+      assert.match(preflight.worktrees[0].state_unverified!, /目录缺失/)
+      if (worktree_id === moved.worktree_id)
+        assert.notEqual(preflight.worktrees[0].head_commit, moved.base_commit)
       await assert.rejects(r.worktrees(args), /force/)
     }
     const preview = await r.worktrees({ ...prune, dry_run: true })
@@ -339,6 +368,14 @@ test('ignored files and hidden index flags need explicit force', async (t) => {
         writeFileSync(join(path, 'staged.txt'), 'keep this')
       }
       assert.equal((await git(path, ['status', '--porcelain'])).text, '')
+      if (flag !== 'ignored') {
+        const result = await r.worktrees({
+          action: 'remove',
+          worktree_id: tree.worktree_id,
+          dry_run: true
+        })
+        assert.match(result.worktrees[0].state_unverified!, /隐藏索引/)
+      }
       ids.push(tree.worktree_id)
       await assert.rejects(
         r.worktrees({ action: 'remove', worktree_id: tree.worktree_id }),
@@ -348,6 +385,40 @@ test('ignored files and hidden index flags need explicit force', async (t) => {
     const prune = { action: 'prune' as const, repo_root: repo }
     assert.deepEqual((await r.worktrees(prune)).skipped_dirty?.sort(), ids.sort())
     assert.equal((await r.worktrees({ ...prune, force: true })).removed, 3)
+  } finally {
+    await r.close()
+  }
+})
+
+test('force confirmation binds file edits and index state and releases stale claims', async (t) => {
+  const { input } = await fixture(t)
+  const r = new Runner()
+  try {
+    const tree = (await r.start(input).done).worktree!
+    const args = { action: 'remove' as const, worktree_id: tree.worktree_id }
+    const preview = async () => (await r.worktrees({ ...args, dry_run: true })).confirm_token!
+    const token = await preview()
+    assert.match(token, /^[a-f0-9]{64}$/)
+    assert.equal(await preview(), token)
+    const path = join(tree.worktree_path, 'staged.txt')
+    writeFileSync(path, 'new work')
+    const reject = async (confirm_token: string) => {
+      await assert.rejects(r.worktrees({ ...args, force: true, confirm_token }), /重新预检/)
+      assert.equal(r.db.worktrees.get(tree.worktree_id)?.state, 'retained')
+      assert.ok(existsSync(path))
+    }
+    await reject(token)
+    const changed = await preview()
+    writeFileSync(path, 'new edit')
+    await reject(changed)
+    const edited = await preview()
+    await git(tree.worktree_path, ['add', 'staged.txt'])
+    await reject(edited)
+    assert.equal(readFileSync(path, 'utf8'), 'new edit')
+    assert.equal(
+      (await r.worktrees({ ...args, force: true, confirm_token: await preview() })).removed,
+      1
+    )
   } finally {
     await r.close()
   }

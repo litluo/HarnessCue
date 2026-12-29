@@ -94,7 +94,9 @@ export function executableCommand(
         pathControlCharacters.test(f) || /[^ A-Za-z0-9_.:@/+[\]{}*,=\u00a0-\u{10ffff}-]/u.test(f)
     )
   )
-    throw new DomainError('此 Windows 启动脚本无法安全传递调用参数。')
+    throw new DomainError(
+      '此 Windows 启动脚本无法安全传递调用参数。请检查 .cmd/.bat 路径和参数中的特殊字符，优先指定可信 .exe。'
+    )
   return {
     command: win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
     args: [

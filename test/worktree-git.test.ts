@@ -91,7 +91,13 @@ for (const stage of ['--detach', '--numstat'])
       assert.equal(peer.db.worktrees.get(tree.worktree_id)?.unsafe, true)
       await assert.rejects(remove(peer, tree.worktree_id), /残余/)
       assert.throws(
-        () => peer.start({ cwd: tree.worktree_path, harness: 'claude', prompt: 'unsafe' }),
+        () =>
+          peer.start({
+            cwd: tree.worktree_path,
+            mode: 'write' as const,
+            harness: 'claude',
+            prompt: 'unsafe'
+          }),
         /残余/
       )
     } finally {
@@ -122,5 +128,39 @@ test('abort during Git remove preserves an unsafe registration and prevents anot
   } finally {
     await r.close()
     await peer.close()
+  }
+})
+
+// Exercise a >16 MiB index listing without creating 80,000 files on every CI host.
+test('clean preview streams 80000 tracked names without a confirmation token', async (t) => {
+  const { input } = await fixture(t)
+  const runner = new Runner()
+  const spawn = cp.spawn
+  const mock = t.mock.method(
+    cp,
+    'spawn',
+    (binary: string, args: string[], options: cp.SpawnOptions) => {
+      if (binary === 'git' && args.includes('ls-files')) {
+        const script =
+          "for(let i=0;i<80;i++)process.stdout.write(('H '+'a'.repeat(220)+'\\0').repeat(1000))"
+        return spawn(process.execPath, ['-e', script], options)
+      }
+      return spawn(binary, args, options)
+    }
+  )
+  syncBuiltinESMExports()
+  try {
+    const tree = (await runner.start({ ...input, prompt: 'clean' }).done).worktree!
+    const result = await runner.worktrees({
+      action: 'remove',
+      worktree_id: tree.worktree_id,
+      dry_run: true
+    })
+    assert.deepEqual(result.would_remove, [tree.worktree_id])
+    assert.equal(result.confirm_token, undefined)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+    await runner.close()
   }
 })

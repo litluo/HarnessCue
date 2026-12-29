@@ -60,6 +60,7 @@ export async function fixture(t: TestContext, large = false) {
     harness: 'claude' as const,
     cwd: sub,
     prompt: 'worktree-change',
+    mode: 'write' as const,
     isolation: 'worktree' as const
   }
   return { root, repo, sub, source, trees, input, head, run }

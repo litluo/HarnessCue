@@ -26,7 +26,32 @@ else if (['--risks', '--unlock', '--unlock-all'].includes(args[0])) {
     process.exitCode = 2
   }
 } else if (args.includes('--version')) console.log(appVersion)
-else if (args.includes('--doctor')) {
+else if (args.includes('--doctor') && args.includes('--client')) {
+  const { diagnoseClient } = await import('./config/doctor-client.ts')
+  const flags = args.filter((arg) => arg !== '--json')
+  const client = flags[flags.indexOf('--client') + 1]
+  if (
+    flags.length !== 3 ||
+    !flags.includes('--doctor') ||
+    args.length > 4 ||
+    !client ||
+    client.startsWith('-')
+  ) {
+    console.error('用法：--doctor --client <codex|antigravity|claude|dsh|copilot> [--json]')
+    process.exitCode = 2
+  } else {
+    try {
+      const report = await diagnoseClient(client)
+      if (args.includes('--json')) console.log(JSON.stringify(report))
+      else
+        for (const check of report.checks)
+          console.log('[' + check.status + ']', check.id, check.message)
+    } catch {
+      console.error('无法诊断客户端，请检查名称与配置。')
+      process.exitCode = 2
+    }
+  }
+} else if (args.includes('--doctor')) {
   const harnesses = await scanHarnesses()
   const environment = {
     version: appVersion,
@@ -50,7 +75,7 @@ else if (args.includes('--doctor')) {
   console.log(
     'HarnessCue ' +
       appVersion +
-      '\n  harnesscue [--read-only]  启动 stdio MCP 服务，可选只读异步模式（HARNESSCUE_READ_ONLY=1）\n  --doctor [--json]  探测本机入口\n  --print-config [antigravity|codex|claude|dsh|copilot|all] [--read-only] [--json]  输出注册模板\n  --risks [--json]  查看未确认清理的风险锁\n  --unlock <id> [--confirm]  预览或确认解除关联风险锁\n  --unlock-all [--confirm]  预览或确认解除所有可解除风险锁\n  --version  版本\n  --help  帮助'
+      '\n  harnesscue [--read-only]  启动 stdio MCP 服务，可选只读异步模式（HARNESSCUE_READ_ONLY=1）\n  --doctor [--json]  探测本机入口\n  --doctor --client <codex|antigravity|claude|dsh|copilot> [--json]  只读检查客户端注册\n  --print-config [antigravity|codex|claude|dsh|copilot|all] [--read-only] [--json]  输出注册模板\n  --risks [--json]  查看未确认清理的风险锁\n  --unlock <id> [--confirm]  预览或确认解除关联风险锁\n  --unlock-all [--confirm]  预览或确认解除所有可解除风险锁\n  --version  版本\n  --help  帮助'
   )
   if (!args.includes('--help')) process.exitCode = 1
 }

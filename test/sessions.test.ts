@@ -16,7 +16,7 @@ const base = { harness: 'claude' as const, session_key: 'shared', model, effort:
 test('never replay writes on ambiguous missing-session diagnostics, including success and tools', async (t) => {
   const { root, cwd } = setup(t)
   const r = new Runner()
-  const run = (prompt: string) => r.start({ ...base, cwd, prompt }).done
+  const run = (prompt: string) => r.start({ ...base, cwd, prompt, mode: 'write' }).done
   try {
     assert.equal((await run('start')).status, 'succeeded')
     assert.ok(r.db.sessions().length)

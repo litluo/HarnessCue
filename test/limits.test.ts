@@ -75,7 +75,10 @@ test('in-flight limit counts individual batch entries and still accepts cancella
   const lines = messages.map((m) => JSON.stringify(m))
   for (let start = 1; start <= requestLimit; start += 32)
     lines.push(JSON.stringify(Array.from({ length: 32 }, (_, i) => rpc(start + i, 'harness_list'))))
-  lines.push(JSON.stringify(rpc(99, 'harness_list')))
+  lines.push(
+    JSON.stringify(rpc(99, 'harness_list')),
+    JSON.stringify({ ...rpc(100, 'harness_list'), id: '長'.repeat(180000) })
+  )
   lines.push(
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } })
   )
@@ -95,6 +98,8 @@ test('in-flight limit counts individual batch entries and still accepts cancella
   await serve(Readable.from([lines.join('\n') + '\n']), output, r)
   const replies = out.flatMap((s) => JSON.parse(s))
   assert.equal(calls, requestLimit)
+  assert.equal(replies.find((m) => m.id === null).error.code, -32001)
+  assert.ok(out.every((s) => Buffer.byteLength(s) <= statusBudget))
   assert.equal(replies.find((m) => m.id === 99).error.code, -32001)
   assert.ok(!replies.some((m) => m.id === 1))
 })

@@ -21,7 +21,12 @@ import { env, fixture, manage, remove } from './worktree-fixture.ts'
 import { createProtocol } from '../src/mcp/protocol.ts'
 
 const openDb = () => new DatabaseSync(process.env.HARNESSCUE_DB_PATH!)
-const write = (cwd: string) => ({ harness: 'claude' as const, cwd, prompt: 'slow' })
+const write = (cwd: string) => ({
+  mode: 'write' as const,
+  harness: 'claude' as const,
+  cwd,
+  prompt: 'slow'
+})
 const task = (id: string, cwd: string): Task => ({
   task_id: id,
   cwd,

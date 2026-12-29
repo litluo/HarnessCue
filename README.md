@@ -1,6 +1,6 @@
 # HarnessCue
 
-> 当前版本：`v0.2.0-rc.2` · 开源协议：[Apache-2.0](LICENSE)
+> 当前版本：`v0.2.0-rc.3` · 开源协议：[Apache-2.0](LICENSE)
 
 > [!TIP]
 > **一次注册，多 Harness 协同**：在任意支持 MCP 的主力 AI 客户端中注册 HarnessCue，即可通过标准 `stdio` 协议将本机已安装的其他 AI 编程 CLI（Codex、Claude Code、DeepSeek Harness、Antigravity CLI、GitHub Copilot CLI）作为子代理唤起，支持**只读异步审阅（`--read-only`）**、**内置 MCP Apps 实时看板**与**可选非侵入式 Git Worktree 隔离**。详见[更新日志](CHANGELOG.md)。
@@ -79,7 +79,11 @@ node src/cli.ts --print-config codex --read-only
 
 ### 4. 重载客户端并发起首次委派
 
-重启或刷新客户端的 MCP 服务列表后，先调用 `harness_list` 确认就绪入口与可用模型，再按场景调用对应工具：
+接入检查顺序为「配置写入 → 服务可启动 → 工具已发现 → 当前会话可用（需重载或新建会话） → 看板可用」。
+
+Codex 只读模板包含 180 秒超时和完整工具白名单。将 `enable_mcp_apps = true` 合入已有 `[features]` 表，避免重复建表。使用工具白名单的宿主还需放行 `harness_app_snapshot`。配置后请重载 MCP 或新建会话，运行 `node src/cli.ts --doctor --client codex` 检查注册，并在客户端实测看板刷新。
+
+请先调用 `harness_list` 确认就绪入口与可用模型，再按场景调用对应工具：
 
 - **最小连通验证（同步只读问答）** — 调用 `harness_ask`：
 
@@ -95,14 +99,14 @@ node src/cli.ts --print-config codex --read-only
 - **复杂仓库深度评审（只读异步长任务，不受宿主 180s 同步超时限制）** — 先调用 `harness_start` 再用 `harness_status` 分段等待：
 
 ```json
-// 1) 启动异步只读任务（在 --read-only 服务下可省略 mode，传 cwd 默认 read）
+// 1) 启动异步只读任务（两种服务均可省略 mode，传 cwd 默认 read）
 {"harness": "claude", "mode": "read", "cwd": "/path/to/repo", "prompt": "审阅核心错误处理并按风险排序"}
 
 // 2) 分段等待（wait_ms 最高 150000 ms，可重复轮询直到终态；需要中止时调 harness_cancel）
 {"task_id": "<返回的 task_id>", "wait_ms": 150000, "include_activity": true}
 ```
 
-- **独立 Worktree 并行开发（完整模式）** — 调用 `harness_start`（或同步 `harness_run`）：
+- **独立 Worktree 并行开发（完整模式）** — 调用 `harness_start`（同步 `harness_run` 请省略 `mode`）：
 
 ```json
 {
@@ -121,7 +125,7 @@ node src/cli.ts --print-config codex --read-only
 - **复用本机已有订阅（BYOS）**：直接探测并调用本机已登录的 CLI / Desktop 内置 Harness，不代理 API 计费，运行期仅依赖 `smol-toml` 与 `yaml` 两个轻量包。
 - **服务端只读异步模式（`--read-only`）**：针对只有只读需求或单次调用有超时限制的宿主，支持通过 `--read-only` / `HARNESSCUE_READ_ONLY=1` 在协议层与运行时双层禁用写入和工作树清理，同时开放 `harness_start` + `harness_status(wait_ms: 150000)` + `harness_cancel`，稳稳完成长时多模型审阅。
 - **内置 MCP Apps 实时监控看板**：内嵌单文件自包含 HTML（`ui://harnesscue/monitor.html`），在支持 MCP Apps 的宿主（如 Antigravity）内直接呈现任务监控、Harness/模型目录与会话管理三视图，无需额外 Web 端口；非 Apps 宿主自动降级为文本状态摘要。
-- **可选非侵入式 Git Worktree 隔离**：写任务默认在调用目录串行执行（同宿主重叠目录自动排队、跨宿主拒绝并发写冲突），也支持传入 `isolation: "worktree"` 在外置临时目录基于当前 `HEAD` 隔离并行开发；仅回报变更路径与差异统计，**绝不代为执行 `commit` / `merge` / `rebase` / `push`**，清理时默认保护未保存改动并提供 `dry_run` 预览。
+- **可选非侵入式 Git Worktree 隔离**：写任务默认在调用目录串行执行（同宿主重叠目录自动排队、跨宿主拒绝并发写冲突），也支持传入 `isolation: "worktree"` 在外置临时目录基于当前 `HEAD` 隔离并行开发；分别报告未提交变更、当前 HEAD、新增提交数和相对基线的文件数，**绝不代为执行 `commit` / `merge` / `rebase` / `push`**，看板先用 `dry_run` 预检，强制清理须再次确认。
 - **跨宿主 SQLite 稳健恢复与会话复用**：任务状态、活动摘要与会话租约持久化于本机 SQLite WAL；支持存活宿主动态识别并恢复已崩溃宿主的遗留任务、终态补写失败告警与停机应急摘要，以及可选的实验性 Codex `app-server` 内存无痕多轮复用与空闲卡死检测（`idle_timeout_sec`）。
 - **防递归与凭据脱敏护栏**：被调子代理默认禁用外呼 MCP 并受 `HARNESSCUE_DEPTH` 深度熔断保护，配合跨事件流式正则脱敏、Windows 进程树终止与写风险锁（`--risks` / `--unlock`）以及 stdio 帧长/并发/输出字节预算。
 
@@ -143,11 +147,15 @@ node src/cli.ts --print-config codex --read-only
 
 默认服务暴露 **9 个模型可见工具**（支持 MCP Apps 的宿主额外加载 1 个私有快照工具 `harness_app_snapshot`）；启用 `--read-only` 后收敛为 **7 个只读模型可见工具**。
 
+**升级提示** 完整服务的 `harness_start` 已取消隐式写入。`harness_ask` 和 `harness_start` 显式请求 `read` 时，Antigravity 和 Copilot 需要 `allow_fallback: true` 才能降级。只传目录时默认允许降级，传 `allow_fallback: false` 可禁止。看到 `degraded: true` 和 `warning` 时，目标无法读取目录，请在提示词中附上源码片段。
+
+长回复可用 `harness_status` 单查，例如 `{"task_id":"实际ID","reply_offset":0,"reply_length":16384}`。按实际收到的字符数推进偏移，直到 `reply_has_more` 为 `false`。
+
 | 工具名 | 默认模式 | `--read-only` | 职责说明 |
 | --- | :---: | :---: | --- |
 | `harness_list` | ✅ | ✅ | 探测并列出 5 家 Harness 的就绪状态、版本、模型目录与思考强度档位 |
 | `harness_ask` | ✅ | ✅ | 同步只读问答（有 `cwd` 默认 `read`，否则 `text`） |
-| `harness_start` | ✅ | ✅（仅 `read`/`text`） | 异步委派任务并立即返回 `task_id`（默认模式默认 `write`，只读模式仅允许 `read`/`text`） |
+| `harness_start` | ✅ | ✅（仅 `read`/`text`） | 默认同 `harness_ask`，返回 `task_id`、`requested_mode` 和 `effective_mode`。写入须显式传 `mode: "write"` 和 `cwd` |
 | `harness_status` | ✅ | ✅ | 单查 `task_id`、批量查 `task_ids`（1–100 项）或按 `limit` 列出近期任务；`wait_ms` 最长 150 秒 |
 | `harness_cancel` | ✅ | ✅ | 从发起宿主取消排队中或运行中的任务及子进程树 |
 | `harness_open_monitor` | ✅ | ✅ | 打开内置 MCP Apps 实时监控看板（非 Apps 宿主返回文本摘要） |
@@ -163,6 +171,7 @@ node src/cli.ts --print-config codex --read-only
 
 ```sh
 node src/cli.ts --doctor [--json]                             # 诊断本机环境与 5 家 Harness 状态
+node src/cli.ts --doctor --client <目标> [--json]                # 只读检查客户端接入
 node src/cli.ts --print-config [目标|all] [--read-only] [--json] # 生成客户端注册模板
 node src/cli.ts [--read-only]                                 # 启动 stdio MCP 服务（由客户端拉起）
 node src/cli.ts --risks [--json]                              # 查看未确认进程树清理的写风险锁
@@ -172,7 +181,7 @@ node src/cli.ts --version                                     # 查看当前版�
 
 pnpm build:ui                                                 # 重新构建单文件 MCP Apps 看板 HTML
 pnpm check                                                    # 服务端与 UI 类型检查 + 看板产物一致性校验
-pnpm test                                                     # 运行全量自动化测试（170 项）
+pnpm test                                                     # 运行全量自动化测试
 ```
 
 ### 高频环境变量

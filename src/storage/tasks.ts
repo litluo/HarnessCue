@@ -45,8 +45,7 @@ export function displayTask(task: Task) {
 export const statusBudget = 512 * 1024
 
 // Reserve space for each remaining row and the JSON-RPC text wrapper (including escaping).
-export function boundedTasks(rows: Iterable<Task>, count: number) {
-  let remaining = statusBudget - 1024
+export function boundedTasks(rows: Iterable<Task>, count: number, remaining = statusBudget - 1024) {
   const result: Task[] = []
   const size = (task: Task) => {
     if ((task.reply?.length ?? 0) > statusBudget) return Infinity

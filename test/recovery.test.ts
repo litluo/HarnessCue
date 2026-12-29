@@ -38,7 +38,13 @@ test('first cancellation wins even if the task deadline passes before cleanup', 
   const r = new Runner()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    const job = r.start({ harness: 'claude', cwd, prompt: 'hang', timeout_sec: 1 })
+    const job = r.start({
+      mode: 'write' as const,
+      harness: 'claude',
+      cwd,
+      prompt: 'hang',
+      timeout_sec: 1
+    })
     const cancelling = r.cancel(job.task_id)
     t.mock.timers.tick(1200)
     assert.equal((await cancelling).status, 'cancelled')
@@ -267,11 +273,13 @@ test('a live observer detects foreign process death while waiting and preserves 
     assert.equal((await observer.cancel('read')).status, 'interrupted')
     assert.ok(observer.db.worktrees.get('tree')?.unsafe)
     assert.throws(
-      () => observer.start({ harness: 'claude', cwd: root, prompt: 'test' }),
+      () =>
+        observer.start({ mode: 'write' as const, harness: 'claude', cwd: root, prompt: 'test' }),
       /残余进程/
     )
     assert.equal(
-      (await observer.start({ harness: 'claude', cwd, prompt: 'ok' }).done).status,
+      (await observer.start({ mode: 'write' as const, harness: 'claude', cwd, prompt: 'ok' }).done)
+        .status,
       'succeeded'
     )
   } finally {
@@ -313,7 +321,10 @@ for (const action of ['start', 'counts', 'cancel', 'trees', 'conflict'])
     owner.close()
     try {
       if (action === 'start')
-        assert.throws(() => observer.start({ cwd, harness: 'claude', prompt: 'write' }), /残余进程/)
+        assert.throws(
+          () => observer.start({ cwd, mode: 'write' as const, harness: 'claude', prompt: 'write' }),
+          /残余进程/
+        )
       if (action === 'counts' || action === 'trees') await delay(320) // passive queries share a 300 ms scan
       if (action === 'counts') assert.equal(observer.db.monitorCounts().running, 0)
       if (action === 'cancel')
@@ -456,7 +467,7 @@ test('foreign recovery failure never gates local reads, unsaved results or cance
   const r = new Runner(),
     other = new Storage(),
     sql = new DatabaseSync(r.db.path)
-  const input = { harness: 'claude' as const, cwd, prompt: 'hang' }
+  const input = { mode: 'write' as const, harness: 'claude' as const, cwd, prompt: 'hang' }
   try {
     const job = r.start(input)
     const deadline = Date.now() + 5000
@@ -528,7 +539,10 @@ test('another live Worker on the same PID owns its writer until it submits the t
       const task = r.db.task('worker')!
       assert.equal(task.status, 'running')
       assert.ok(!task.cleanup_incomplete)
-      assert.throws(() => r.start({ harness: 'claude', cwd, prompt: 'conflict' }), /其他宿主/)
+      assert.throws(
+        () => r.start({ mode: 'write' as const, harness: 'claude', cwd, prompt: 'conflict' }),
+        /其他宿主/
+      )
       const exit = once(worker, 'exit')
       worker.postMessage('finish')
       assert.equal((await exit)[0], 0)

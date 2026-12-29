@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
@@ -200,6 +200,18 @@ export function numstat(output: string, truncated = false) {
   return { diff_stat, diff_truncated: truncated }
 }
 
+export function committedDiff(
+  head_commit: string,
+  commits_ahead: number,
+  files: { text: string; truncated: boolean }
+) {
+  const progress = { head_commit, commits_ahead }
+  if (files.truncated)
+    return { ...progress, base_diff_files_total: undefined, diff_truncated: true }
+  let base_diff_files_total = 0
+  for (const char of files.text) if (char === '\0') base_diff_files_total++
+  return { ...progress, base_diff_files_total }
+}
 async function summarize(row: TreeRecord, common: string, signal?: AbortSignal) {
   verify(row, common)
   const path = row.summary.worktree_path
@@ -219,12 +231,34 @@ async function summarize(row: TreeRecord, common: string, signal?: AbortSignal) 
     { signal }
   )
   const stats = numstat(diff.text, diff.truncated)
-  return {
+  const base = row.summary.base_commit
+  const sha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+  verify(row, common)
+  const head = await git(path, ['rev-parse', '--verify', 'HEAD'], 128, { signal })
+  const head_commit = head.text.trim()
+  if (head.truncated || !sha.test(head_commit) || !sha.test(base)) throw unsafe()
+  const summary = {
     ...changes,
     ...stats,
     diff_truncated:
       stats.diff_truncated || changes.changed_files_total > changes.changed_files.length
   }
+  if (head_commit === base)
+    return { ...summary, head_commit, commits_ahead: 0, base_diff_files_total: 0 }
+
+  const range = base + '..' + head_commit
+  verify(row, common)
+  const count = await git(path, ['rev-list', '--count', range, '--'], 64, { signal })
+  const commits_ahead = Number(count.text.trim())
+  if (count.truncated || !Number.isSafeInteger(commits_ahead)) throw unsafe()
+  verify(row, common)
+  const files = await git(
+    path,
+    ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', range, '--'],
+    16 * 1024 * 1024,
+    { signal }
+  )
+  return { ...summary, ...committedDiff(head_commit, commits_ahead, files) }
 }
 
 async function registration(tree: WorktreeSummary, signal?: AbortSignal) {
@@ -249,11 +283,13 @@ async function needsConfirmation(
   admin: string,
   entry: string[],
   present: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  hidden?: string[]
 ) {
-  if (!entry.includes('HEAD ' + tree.base_commit)) return true
+  const moved = !entry.includes('HEAD ' + tree.base_commit)
+  if (moved && (!present || !hidden)) return true
   try {
-    if (!lstatSync(join(admin, 'index')).isFile()) return true
+    if (!lstatSync(join(admin, 'index'), { throwIfNoEntry: false })?.isFile()) return true
     if (!present) {
       const staged = await git(
         tree.repo_root,
@@ -272,10 +308,24 @@ async function needsConfirmation(
       )
       return !!staged.text || staged.truncated
     }
-    const files = await git(tree.worktree_path, ['ls-files', '-v', '-z'], 16 * 1024 * 1024, {
-      signal
+    // Stream flags without retaining clean paths, including on Windows file fallback.
+    const decoder = new TextDecoder()
+    let carry = '',
+      flagged = false
+    const files = await git(tree.worktree_path, ['ls-files', '-v', '-z'], 128 * 1024 * 1024, {
+      signal,
+      onChunk(chunk) {
+        const records = (carry + decoder.decode(chunk, { stream: true })).split('\0')
+        carry = records.pop()!
+        for (const line of records)
+          if (/^[a-zS] /.test(line)) {
+            flagged = true
+            hidden?.push(line.slice(2))
+          }
+      }
     })
-    if (files.truncated || /(?:^|\0)[a-zS] /.test(files.text)) return true
+    if (files.truncated || carry) throw new DomainError('无法完整核实隐藏索引标志，请人工检查。')
+    if (moved || flagged) return true
     const status = await git(
       tree.worktree_path,
       ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching'],
@@ -288,16 +338,88 @@ async function needsConfirmation(
       revParse(tree.worktree_path, '--verify', 'HEAD') !== tree.base_commit
     )
   } catch (error) {
-    if (error instanceof GitStopped || signal?.aborted) throw error
+    if (error instanceof GitStopped || signal?.aborted || hidden) throw error
     return true
   }
 }
 
-type Cleanup = { dry_run?: boolean; force?: boolean }
+class ChangedSincePreview extends DomainError {
+  constructor() {
+    super('工作树状态已变化，已拒绝清理，请重新预检并确认。')
+  }
+}
+function metadata(path: string) {
+  const s = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  return s ? [s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].join(':') : 'missing'
+}
+function checkpoint(tree: WorktreeSummary, admin: string) {
+  return [
+    metadata(join(admin, 'index')),
+    metadata(join(admin, 'HEAD')),
+    metadata(tree.worktree_path)
+  ].join('|')
+}
+
+// Hash only porcelain records and metadata for affected paths, including ignored files.
+async function confirmationState(
+  tree: WorktreeSummary,
+  admin: string,
+  entry: string[],
+  present: boolean,
+  hidden: string[],
+  signal?: AbortSignal
+) {
+  const stamp = checkpoint(tree, admin)
+  const head_commit = entry.find((s) => /^HEAD (?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s))?.slice(5)
+  const hash = createHash('sha256').update(JSON.stringify([tree.worktree_id, head_commit, stamp]))
+  let state_unverified: string | undefined
+  if (!present) state_unverified = '工作树目录缺失，文件状态未核实'
+  else {
+    if (!lstatSync(join(admin, 'index'), { throwIfNoEntry: false })?.isFile())
+      state_unverified = '索引状态未核实'
+    else if (hidden.length) state_unverified = '存在隐藏索引标志，文件状态未核实'
+    const status = await git(
+      tree.worktree_path,
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional'],
+      16 * 1024 * 1024,
+      { signal }
+    )
+    if (status.truncated) throw new DomainError('工作树状态超过 16 MiB，无法安全生成确认令牌。')
+    hash.update(status.text)
+    const fields = status.text.split('\0')
+    const paths = new Set(hidden)
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i]
+      if (!field) continue
+      paths.add(field.slice(3))
+      if (/[RC]/.test(field.slice(0, 2))) i++
+    }
+    const checked = new Set([tree.worktree_path])
+    for (const name of paths) {
+      signal?.throwIfAborted()
+      const path = join(tree.worktree_path, name)
+      if (!containsPath(tree.worktree_path, path)) throw unsafe()
+      const parent = dirname(path)
+      if (!checked.has(parent)) {
+        plainDirectory(parent)
+        checked.add(parent)
+      }
+      hash.update(JSON.stringify([name, metadata(path)]))
+    }
+  }
+  return { stamp, token: hash.digest('hex'), head_commit, state_unverified }
+}
+
+type Cleanup = {
+  confirm_token?: string
+  refreshSummary?: boolean
+  dry_run?: boolean
+  force?: boolean
+}
 async function discard(
   row: TreeRecord,
   signal?: AbortSignal,
-  { dry_run, force }: Cleanup = {}
+  { dry_run, force, refreshSummary, confirm_token }: Cleanup = {}
 ): Promise<'dirty' | void> {
   const tree = row.summary
   if (!row.identity) throw new DomainError('缺少原目录身份，无法安全清理。')
@@ -308,6 +430,7 @@ async function discard(
   const admin = join(common, 'worktrees', tree.worktree_id)
   plainDirectory(admin)
   if (!entry) {
+    if (confirm_token) throw new ChangedSincePreview()
     if (!identity(tree.worktree_path) && !lstatSync(admin, { throwIfNoEntry: false })) return
     throw new DomainError('工作树登记已移动或缺失，无法确认清理。')
   }
@@ -321,8 +444,38 @@ async function discard(
   const actual = identity(tree.worktree_path)
   if (actual) verify(row, common)
   else if (!entry.some((field) => /^prunable(?: |$)/.test(field))) throw unsafe()
-  if (force !== true && (await needsConfirmation(tree, admin, entry, !!actual, signal)))
-    return 'dirty'
+  const preview = dry_run && refreshSummary
+  const hidden: string[] | undefined = preview || confirm_token ? [] : undefined
+  const dirty =
+    (!force || !!confirm_token) &&
+    ((refreshSummary && !actual) ||
+      (await needsConfirmation(tree, admin, entry, !!actual, signal, hidden)))
+  if (confirm_token && !dirty) throw new ChangedSincePreview()
+  if (dirty && hidden) {
+    const state = await confirmationState(tree, admin, entry, !!actual, hidden, signal)
+    if (confirm_token && state.token !== confirm_token) throw new ChangedSincePreview()
+    if (dry_run) {
+      row.confirmToken = state.token
+      if (state.state_unverified) {
+        Object.assign(tree, {
+          state_unverified: state.state_unverified,
+          head_commit: state.head_commit,
+          commits_ahead: undefined,
+          base_diff_files_total: undefined,
+          changed_files: [],
+          diff_stat: '',
+          diff_truncated: true
+        })
+      } else {
+        Object.assign(tree, await summarize(row, common, signal))
+        if (tree.head_commit !== state.head_commit) throw new ChangedSincePreview()
+      }
+    }
+    const latest = await registration(tree, signal)
+    if (JSON.stringify(latest) !== JSON.stringify(entry) || checkpoint(tree, admin) !== state.stamp)
+      throw new ChangedSincePreview()
+  }
+  if (!force && dirty) return 'dirty'
   if (dry_run) return
   checkLocation(tree)
   if (actual) verify(row, common)
@@ -404,6 +557,7 @@ export async function removeWorktree(
     throw new DomainError('任务或工作树仍在使用，拒绝移除。')
   if (row.unsafe || blocked(row.summary.worktree_path))
     throw new DomainError('工作树存在未确认的残余写进程，拒绝移除。')
+  if (row.state === 'removed' && options.confirm_token) throw new ChangedSincePreview()
   if (row.state === 'removed') return true
   signal?.throwIfAborted()
   const prior = { ...row }
@@ -416,6 +570,10 @@ export async function removeWorktree(
     }
     if (options.dry_run) return true
   } catch (error) {
+    if (error instanceof ChangedSincePreview) {
+      if (!options.dry_run) store.restoreClaim(row, prior)
+      throw error
+    }
     const failure = error instanceof DomainError ? error : unsafe()
     if (!options.dry_run)
       store.update(

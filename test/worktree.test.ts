@@ -18,7 +18,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { setup } from './helpers.ts'
 import { Runner } from '../src/runner/index.ts'
 import { git, revParse } from '../src/runner/worktree-git.ts'
-import { changedPaths, numstat } from '../src/runner/worktree.ts'
+import { committedDiff, changedPaths, numstat } from '../src/runner/worktree.ts'
 import { Storage } from '../src/storage/index.ts'
 import { executeTool } from '../src/mcp/tools.ts'
 import type { Task } from '../src/contracts/tools.ts'
@@ -43,6 +43,9 @@ test('detached HEAD maps subdirectories, summarizes edits and preserves the prim
     const tree = task.worktree!
     assert.equal(tree.status, 'retained', task.warning)
     assert.equal(tree.base_commit, head)
+    assert.equal(tree.head_commit, head)
+    assert.equal(tree.commits_ahead, 0)
+    assert.equal(tree.base_diff_files_total, 0)
     assert.equal(tree.repo_root, repo)
     assert.equal(tree.worktree_path, join(trees, tree.worktree_id))
     assert.equal(revParse(tree.worktree_path, '--abbrev-ref', 'HEAD'), 'HEAD')
@@ -72,6 +75,15 @@ test('detached HEAD maps subdirectories, summarizes edits and preserves the prim
   }
 })
 
+test('oversized base diff retains HEAD and count without publishing a partial file total', () => {
+  const head_commit = 'a'.repeat(40)
+  assert.deepEqual(committedDiff(head_commit, 3, { text: 'one\0two', truncated: true }), {
+    head_commit,
+    commits_ahead: 3,
+    diff_truncated: true,
+    base_diff_files_total: undefined
+  })
+})
 test('NUL records keep special characters and count rename destinations once', () => {
   const parsed = changedPaths('R  after name\0before name\0?? 中文\n#\t.txt\0 D deleted\0')
   assert.deepEqual(parsed, {
@@ -272,6 +284,8 @@ test('monitor and management expose bounded redacted trees and refresh after rem
       assert.ok(Buffer.byteLength(text) + Buffer.byteLength(JSON.stringify(text)) < statusBudget)
     }
     await monitorCleanup(r, task.task_id, task.worktree.worktree_id)
+    const clean = await r.start({ ...input, prompt: 'clean' }).done
+    await monitorCleanup(r, clean.task_id, clean.worktree!.worktree_id, false)
     const after = await snapshot()
     assert.ok('detail' in after && after.detail?.worktree?.status === 'removed')
   } finally {
@@ -299,14 +313,25 @@ test('cancellation summarizes edits and unconfirmed cleanup blocks only that tre
       a.db.worktrees.update(row, row.summary, true)
     } else {
       assert.throws(
-        () => a.start({ harness: 'claude', cwd: tree.worktree_path, prompt: 'blocked' }),
+        () =>
+          a.start({
+            mode: 'write' as const,
+            harness: 'claude',
+            cwd: tree.worktree_path,
+            prompt: 'blocked'
+          }),
         /残余进程/
       )
     }
     await assert.rejects(remove(b, tree.worktree_id), /残余/)
     assert.equal((await manage(b, { action: 'prune', all_repos: true, force: true })).removed, 0)
     assert.ok(existsSync(tree.worktree_path))
-    const main = await a.start({ cwd: repo, harness: 'claude', prompt: 'safe' }).done
+    const main = await a.start({
+      cwd: repo,
+      mode: 'write' as const,
+      harness: 'claude',
+      prompt: 'safe'
+    }).done
     assert.equal(main.status, 'succeeded', main.error)
     const independent = await a.start(input).done
     assert.equal(independent.status, 'succeeded', independent.error)
@@ -341,7 +366,13 @@ test('inplace defaults never require Git or an external root', async (t) => {
   const r = new Runner()
   try {
     for (const isolation of [undefined, 'inplace'] as const) {
-      const task = await r.start({ harness: 'claude', prompt: 'plain', cwd, isolation }).done
+      const task = await r.start({
+        mode: 'write' as const,
+        harness: 'claude',
+        prompt: 'plain',
+        cwd,
+        isolation
+      }).done
       assert.equal(task.status, 'succeeded', task.error)
       assert.equal(JSON.parse(task.reply!).cwd, cwd)
       assert.equal(task.worktree, undefined)

@@ -140,7 +140,7 @@ async function invokeTurn(
       ? turn.blockWrite
       : (warning: string) => {
           task.cleanup_incomplete = true
-          task.warning = warning
+          task.warning = [task.warning, warning].filter(Boolean).join(' ')
         }
   const slot = await pool?.acquire({
     path,

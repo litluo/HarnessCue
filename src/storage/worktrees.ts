@@ -19,6 +19,8 @@ export function immediate<T>(db: DatabaseSync, write: () => T): T {
 const overlaps = (a: string, b: string) => containsPath(a, b) || containsPath(b, a)
 type State = WorktreeSummary['status'] | 'creating' | 'removing'
 export type TreeRecord = {
+  // Only carried by the in-memory preview, never persisted.
+  confirmToken?: string
   summary: WorktreeSummary
   task_id: string
   owner: string

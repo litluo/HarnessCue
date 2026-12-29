@@ -41,12 +41,23 @@ test('protocol versions, invalid requests, strict tool schemas', async () => {
     const check = (name: string, args: unknown) =>
       valid(tools.find((t) => t.name === name)!.inputSchema, args)
     const input = { harness: 'claude', prompt: 'hello' }
-    assert.ok(!check('harness_start', input))
+    const forced = { action: 'remove', worktree_id: 'id', confirm_token: 'a'.repeat(64) }
+    assert.ok(!check('harness_worktrees', forced))
+    assert.ok(!check('harness_worktrees', { ...forced, force: false }))
+    assert.ok(check('harness_worktrees', { ...forced, force: true }))
+    assert.ok(check('harness_start', input))
+    assert.ok(!check('harness_start', { ...input, mode: 'write' }))
+    assert.ok(!check('harness_start', { ...input, cwd: '.', isolation: 'worktree' }))
     assert.ok(check('harness_start', { ...input, mode: 'read' }))
     assert.ok(!check('harness_ask', { ...input, mode: 'write' }))
     assert.ok(!check('harness_run', { ...input, cwd: ' ' }))
     for (const tool of ['harness_run', 'harness_start']) {
-      const write = { ...input, cwd: '/repo', isolation: 'worktree' }
+      const write = {
+        ...input,
+        ...(tool === 'harness_start' ? { mode: 'write' } : {}),
+        cwd: '/repo',
+        isolation: 'worktree'
+      }
       assert.ok(check(tool, write))
       assert.ok(!check(tool, { ...write, session_key: 'invalid' }))
       assert.ok(!check(tool, { ...write, mode: 'read' }))
@@ -249,7 +260,12 @@ for (const mode of ['default', 'flag', 'env', 'failure'])
       })
       assert.equal(status.tasks[0].status, 'succeeded')
       const long = await call('start', { ...input, prompt: 'hang' })
-      assert.equal((await call('cancel', long)).status, 'cancelled')
+      assert.deepEqual(long, {
+        task_id: long.task_id,
+        requested_mode: 'read',
+        effective_mode: 'read'
+      })
+      assert.equal((await call('cancel', { task_id: long.task_id })).status, 'cancelled')
       server.send(
         JSON.stringify({
           jsonrpc: '2.0',
@@ -344,6 +360,86 @@ test('status selects one shape and never silently drops requested IDs', async ()
     await assert.rejects(r.waitForTasks({ task_ids: [...ids, 'extra'] }), /100/)
     await assert.rejects(r.waitForTasks({ task_id: 'extra', task_ids: ids }), /100/)
     await assert.rejects(r.waitForTasks({ task_ids: ['1', 'missing'], limit: 1 }), /limit/)
+  } finally {
+    await r.close()
+  }
+})
+
+test('single status pages the full sanitized snapshot by code point within the escaped budget', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  const schema = tools.find((t) => t.name === 'harness_status')!.inputSchema
+  const task_id = 'big'
+  try {
+    for (const input of [
+      { task_ids: [task_id], reply_offset: 0 },
+      { limit: 2, reply_length: 1 },
+      { reply_offset: 1 },
+      { task_id, reply_length: 0 },
+      { task_id, reply_length: 131073 },
+      { task_id, reply_offset: -1 },
+      { task_id, reply_offset: 100000001 },
+      { task_id, reply_length: 1.5 }
+    ])
+      assert.ok(!valid(schema, input))
+    assert.ok(valid(schema, { task_id, reply_offset: 100000000, reply_length: 131072 }))
+    const reply = '中'.repeat(200000) + '😀末 token=MOCKSECRET'
+    const task = {
+      task_id,
+      mode: 'text',
+      effective_mode: 'text',
+      cwd: '.',
+      harness: 'claude',
+      status: 'succeeded',
+      created_at: 1,
+      duration_ms: 1
+    } as const
+    r.db.save({ ...task, reply })
+    assert.ok(r.db.task(task_id, true)?.truncated)
+    const [first] = await r.waitForTasks({ task_id, reply_offset: 0 })
+    assert.equal(first.reply?.length, 16384)
+    assert.equal(first.reply_has_more, true)
+    const [end] = await r.waitForTasks({ task_id, reply_offset: 200000, reply_length: 100 })
+    assert.equal(end.reply, '😀末 token=[REDACTED]')
+    assert.equal(end.reply_total_chars, 200000 + Array.from(end.reply).length)
+    assert.equal(end.reply_offset, 200000)
+    assert.equal(end.reply_has_more, false)
+    r.db.save({ ...task, task_id: 'escaped', reply: '😀'.repeat(131072) })
+    const [page] = await r.waitForTasks({ task_id: 'escaped', reply_length: 131072 })
+    assert.ok(page.reply_has_more && page.reply?.isWellFormed() && page.reply.length > 0)
+    assert.ok(Buffer.byteLength(JSON.stringify(JSON.stringify({ tasks: [page] }))) < 512 * 1024)
+    const rpc = createProtocol(r)
+    await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: init('2025-03-26') })
+    await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    r.db.save({
+      ...task,
+      task_id: 'crowded',
+      reply: '😀'.repeat(131072),
+      activity: Array.from({ length: 600 }, (_, seq) => ({
+        kind: 'phase',
+        seq,
+        at: 'now',
+        label: 'event',
+        detail: '中'.repeat(1000)
+      }))
+    })
+    const response = await rpc({
+      jsonrpc: '2.0',
+      id: '長'.repeat(50000),
+      method: 'tools/call',
+      params: {
+        name: 'harness_status',
+        arguments: { task_id: 'crowded', reply_length: 131072, include_activity: true }
+      }
+    })
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 524288)
+    const [chunk] = JSON.parse(
+      (response as { result: { content: { text: string }[] } }).result.content[0].text
+    ).tasks
+    assert.ok(chunk.reply_has_more && chunk.reply.length > 0 && chunk.reply.isWellFormed())
+    r.db.save({ ...task, task_id: 'empty' })
+    const [empty] = await r.waitForTasks({ task_id: 'empty', reply_length: 1 })
+    assert.equal(empty.reply_total_chars, 0)
+    assert.equal(empty.reply_has_more, false)
   } finally {
     await r.close()
   }

@@ -1,3 +1,4 @@
+import { statusBudget } from '../storage/tasks.ts'
 import { once } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
 import { Runner } from '../runner/index.ts'
@@ -36,7 +37,12 @@ function overload(message: unknown) {
   const errors = []
   for (const item of Array.isArray(message) ? message : [message]) {
     if (!record(item) || item.id === undefined) continue
-    const id = typeof item.id === 'string' || typeof item.id === 'number' ? item.id : null
+    const id =
+      (typeof item.id === 'string' &&
+        Buffer.byteLength(JSON.stringify(item.id)) <= statusBudget - 1024) ||
+      typeof item.id === 'number'
+        ? item.id
+        : null
     errors.push(rpcError(id, -32001, 'Too many in-flight requests'))
   }
   return Array.isArray(message) ? errors : errors[0]

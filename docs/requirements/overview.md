@@ -25,13 +25,20 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 | `harness_list` | 只读 | 探测并返回本机已就绪的 Harness、版本、可用模型列表与支持的思考强度档位。 |
 | `harness_ask` | 只读同步 | 在受控只读模式（`workspace-read` 或隔离 `text`）下发起代码审阅、架构分析或问答，禁止修改工作区文件。 |
 | `harness_run` | 写入同步 | 在指定目录（或可选临时 Worktree）同步执行有副作用的开发任务，返回结果、耗时与 Token 统计。仅 Worktree 模式附带差异摘要，原地模式不计算差异。 |
-| `harness_start` | 异步 | 在后台异步启动长耗时任务并立即返回 `task_id`，支持一次并行派发多个不同 Harness。 |
-| `harness_status` | 只读 | 查询单个或多个后台任务的状态、阶段进展摘要、耗时、用量与最终结果，支持轻量等待（`wait_ms`）。 |
+| `harness_start` | 异步 | 在后台异步启动长耗时任务并立即返回 `task_id`、`requested_mode`、`effective_mode`，支持一次并行派发多个不同 Harness。 |
+| `harness_status` | 只读 | 查询单个或多个后台任务的状态、阶段进展摘要、耗时、用量与最终结果，支持轻量等待（`wait_ms`）和单任务长回复分段读取。 |
 | `harness_cancel` | 控制 | 取消排队任务或请求终止运行中的进程树。取消不直接删除工作树，已开始开发的目录保留供检查。 |
 | `harness_sessions` | 管理 | 查看、复用或重置按 `session_key` 绑定的原生会话句柄，支持多轮上下文续接并避免孤立会话堆积。 |
 | `harness_open_monitor` | 只读 | 显示实时状态看板，未声明 UI 能力的宿主获得文本摘要。 |
-| `harness_worktrees` | 管理 | 列出、预览或清理托管工作树，默认保护未保存成果。 |
+| `harness_worktrees` | 管理 | 列出、预览或清理托管工作树，分别展示未提交变更与相对基线的提交成果。看板先预检，强制清理需二次确认。 |
 | `harness_app_snapshot` | App 私有 | 仅向看板提供任务、入口、工作树和会话快照。 |
+
+## 委派与接入验收
+
+- 完整和只读服务均按目录是否提供为 `harness_ask` 和 `harness_start` 选择 `read` 或 `text`。异步写入必须显式指定 `write` 和有效目录。
+- 目标不支持工作区只读时，显式 `read` 只有传入 `allow_fallback: true` 才可降级。省略模式并提供目录时，除显式禁止外保留降级。所有降级均在任务与回执中标注 `degraded` 和 `warning`。
+- `harness_status` 仅单查支持 `reply_offset` 或 `reply_length`，返回脱敏后分段、总字符数和是否还有后续内容。总响应预算为 512 KiB。
+- 五种客户端均可生成配置和只读诊断。看板显示服务版本、权限模式与刷新状态。能力声明缺失和私有工具未授权应分别提供排查步骤。
 
 ## 运行与安全边界
 

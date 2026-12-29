@@ -7,7 +7,12 @@ import type { Inputs, Outputs } from '../contracts/tools.ts'
 
 export type Runtime = Runner
 type Handlers = {
-  [K in keyof Inputs]: (runner: Runner, args: Inputs[K], signal: AbortSignal) => Promise<Outputs[K]>
+  [K in keyof Inputs]: (
+    runner: Runner,
+    args: Inputs[K],
+    signal: AbortSignal,
+    budget?: number
+  ) => Promise<Outputs[K]>
 }
 
 const handlers: Handlers = {
@@ -26,16 +31,17 @@ const handlers: Handlers = {
     return harnessList(await r.list(args, signal))
   },
   async harness_ask(r, args, signal) {
-    return r.start({ ...args, mode: args.mode ?? (args.cwd ? 'read' : 'text') }, signal).done
+    return r.start(args, signal).done
   },
   async harness_run(r, args, signal) {
     return r.start({ ...args, mode: 'write' }, signal).done
   },
   async harness_start(r, args) {
-    return { task_id: r.start(args).task_id }
+    const { done, ...receipt } = r.start(args)
+    return receipt
   },
-  async harness_status(r, args, signal) {
-    return { tasks: await r.waitForTasks(args, signal) }
+  async harness_status(r, args, signal, budget) {
+    return { tasks: await r.waitForTasks(args, signal, budget) }
   },
   async harness_cancel(r, args) {
     return r.cancel(args.task_id)
@@ -53,9 +59,10 @@ export async function executeTool<K extends keyof Inputs>(
   runner: Runner,
   name: K,
   args: unknown,
-  signal: AbortSignal
+  signal: AbortSignal,
+  budget?: number
 ) {
-  const value = await handlers[name](runner, args as Inputs[K], signal)
+  const value = await handlers[name](runner, args as Inputs[K], signal, budget)
   if ('status' in value && 'task_id' in value) return boundedTasks([value], 1)[0]
   return value
 }

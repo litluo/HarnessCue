@@ -2,6 +2,14 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.0-rc.3（2026-12-29）
+
+- **迁移提醒** 完整服务的 `harness_start` 不再默认写入。异步写任务请传 `mode: "write"` 和 `cwd`。启动回执增加请求模式和实际模式，取消或查询时只取 `task_id`。
+- `harness_ask` 和 `harness_start` 显式请求 `read` 时，缺少目录只读能力的入口须经 `allow_fallback: true` 才能降级。省略模式时保留兼容降级，并返回告警。
+- `harness_status` 单查支持按字符分段取回长回复。Worktree 摘要区分未提交文件和相对基线的提交成果，看板清理先预检，强制删除需再次确认。
+- 补充 MCP Apps 能力与工具授权提示、看板状态条、Codex 只读模板、五种客户端的 `--doctor --client` 诊断和 Windows 沙箱排查建议。
+- 加入 Linux、macOS 和 Windows 的 GitHub Actions 检查与测试矩阵。
+
 ## 0.2.0-rc.2（2026-12-29）
 
 - 新增服务端只读异步模式。用 `--read-only` 或 `HARNESSCUE_READ_ONLY=1` 启动，五种客户端模板均支持 `--print-config <目标> --read-only`。保留异步审阅、等待和取消，隐藏写入、工作树管理和会话重置入口。

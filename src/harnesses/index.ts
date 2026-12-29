@@ -304,7 +304,10 @@ async function probe(
       try {
         executableCommand(path, ['--version'], env.platform, env.env)
       } catch {
-        return { ...result, note: '此 Windows 启动脚本路径含有无法安全传递的字符。' }
+        return {
+          ...result,
+          note: '此 Windows 启动脚本路径含有无法安全传递的字符。请检查 .cmd/.bat 路径中的 %、!、& 等特殊字符，或指定可信 .exe。'
+        }
       }
       try {
         const run = query(path)
@@ -317,7 +320,10 @@ async function probe(
       } catch (error) {
         signal?.throwIfAborted()
         if ((error as NodeJS.ErrnoException).code === 'EPERM')
-          return { ...result, note: '启动探测进程被操作系统拒绝 (EPERM)。' }
+          return {
+            ...result,
+            note: '启动探测进程被操作系统拒绝 (EPERM)。请检查宿主沙箱是否限制子进程或标准输入输出管道，在本机终端运行 --doctor 对照。'
+          }
       }
       return { ...result, note: '执行 --version 未能识别为 ' + adapter.name + ' 入口。' }
     }),
@@ -339,6 +345,10 @@ async function probe(
     preferenceError = '未发现通过验证的 Desktop 内置入口。'
 
   signal?.throwIfAborted()
+  if (!selected && env.platform === 'win32' && adapter.id !== 'codex')
+    preferenceError =
+      (preferenceError ?? '未发现入口。') +
+      ' 请核对沙箱中的 LOCALAPPDATA 是否缺失或指向其他用户目录，并检查 PATH。'
   const catalog =
     selected?.status === 'ready' ? await adapter.probeCatalog(query(selected.path)) : emptyCatalog()
   signal?.throwIfAborted()

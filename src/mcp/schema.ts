@@ -2,9 +2,11 @@ import { harnessNames } from '../contracts/agents.ts'
 import { monitorUri, maxWaitMs, type Inputs } from '../contracts/tools.ts'
 
 interface Schema {
+  const?: boolean
   pattern?: string
   type?: string
   enum?: string[]
+  default?: number
   minimum?: number
   maximum?: number
   minLength?: number
@@ -55,7 +57,7 @@ export function valid(schema: Schema, value: unknown): boolean {
             (!schema.pattern || new RegExp(schema.pattern).test(value)))
       )
     case 'boolean':
-      return typeof value === 'boolean'
+      return typeof value === 'boolean' && (schema.const === undefined || schema.const === value)
     case 'null':
       return value === null
     default:
@@ -97,12 +99,14 @@ const base = {
   model: string(256, '^[a-zA-Z0-9][a-zA-Z0-9_.:@/+\\[\\]-]{0,255}$'),
   effort: string(24, '^[a-z][a-z0-9_-]{0,23}$')
 }
-const read = { ...base, mode: choice('read', 'text') }
+const read = { ...base, allow_fallback: boolean, mode: choice('read', 'text') }
 const write = { ...base, isolation: choice('inplace', 'worktree') }
 const cleanup = { dry_run: boolean, force: boolean }
+const confirm_token = string(64, '^[0-9a-f]{64}$')
 const managed = object(
   {
     ...cleanup,
+    confirm_token,
     all_repos: boolean,
     action: choice('list', 'remove', 'prune'),
     worktree_id: string(),
@@ -111,6 +115,20 @@ const managed = object(
   'action'
 )
 managed.anyOf = [
+  object(
+    {
+      action: choice('remove'),
+      worktree_id: string(),
+      repo_root: cwd,
+      force: { ...boolean, const: true },
+      dry_run: { ...boolean, const: false },
+      confirm_token
+    },
+    'action',
+    'worktree_id',
+    'force',
+    'confirm_token'
+  ),
   object({ action: choice('list'), repo_root: cwd }, 'action'),
   object({ ...cleanup, action: choice('prune'), repo_root: cwd, all_repos: boolean }, 'action'),
   object(
@@ -120,18 +138,24 @@ managed.anyOf = [
   )
 ]
 function writeSchema(asyncTask: boolean) {
-  const mode: Record<string, Schema> = asyncTask ? { mode: choice('write') } : {}
+  const mode: Record<string, Schema> = asyncTask
+    ? { mode: choice('write'), allow_fallback: boolean }
+    : {}
   const { session_key: _, ...isolated } = base
   const schema = object(
-    { ...write, ...(asyncTask ? { mode: choice('write', 'read', 'text') } : {}) },
+    {
+      ...write,
+      ...(asyncTask ? { allow_fallback: boolean, mode: choice('write', 'read', 'text') } : {})
+    },
     'harness',
     'prompt'
   )
+  const required = asyncTask ? ['mode'] : []
   schema.anyOf = [
-    object({ ...base, ...mode, isolation: choice('inplace') }, 'cwd'),
-    object({ ...isolated, ...mode, isolation: choice('worktree') }, 'cwd', 'isolation')
+    object({ ...base, ...mode, isolation: choice('inplace') }, 'cwd', ...required),
+    object({ ...isolated, ...mode, isolation: choice('worktree') }, 'cwd', 'isolation', ...required)
   ]
-  if (asyncTask) schema.anyOf.push(object({ ...read, isolation: choice('inplace') }, 'mode'))
+  if (asyncTask) schema.anyOf.push(object({ ...read, isolation: choice('inplace') }))
   return schema
 }
 function tool(
@@ -158,9 +182,15 @@ function tool(
 const wait = { wait_ms: integer(0, maxWaitMs), include_activity: boolean }
 const task_ids: Schema = { type: 'array', items: task_id, minItems: 1, maxItems: 100 }
 const limit = integer(1, 100)
-const status = object({ ...wait, task_id, task_ids, limit })
+const single = {
+  ...wait,
+  task_id,
+  reply_offset: integer(0, 100000000),
+  reply_length: { ...integer(1, 131072), default: 16384 }
+}
+const status = object({ ...single, task_ids, limit })
 status.anyOf = [
-  object({ ...wait, task_id }, 'task_id'),
+  object(single, 'task_id'),
   object({ ...wait, task_ids }, 'task_ids'),
   object({ ...wait, limit })
 ]
@@ -200,14 +230,14 @@ export const tools = [
   ),
   tool(
     'harness_ask',
-    '同步只读问答。有 cwd 默认 read，否则 text。不支持目录只读时降级为 text。',
+    '同步只读问答。有 cwd 默认 read，否则 text。显式 read 需 allow_fallback:true 才能降级为 text，默认 read 可传 false 禁止降级。',
     object(read, 'harness', 'prompt'),
     true,
     true
   ),
   tool(
     'harness_worktrees',
-    '列出托管工作树，按 ID 移除或批量清理已结束的工作树。prune 需 repo_root 或 all_repos:true。可用 dry_run 预览，仅在人工确认丢弃成果后传 force:true。',
+    '列出托管工作树，按 ID 移除或批量清理已结束的工作树。prune 需 repo_root 或 all_repos:true。可用 dry_run 预览，仅在人工确认丢弃成果后传 force:true。单删时请同时回传预检的 confirm_token，状态变化须重新预检。',
     managed
   ),
   tool(
@@ -219,14 +249,14 @@ export const tools = [
   ),
   tool(
     'harness_start',
-    '异步委派并返回 task_id。默认 write，写入必须传 cwd。worktree 仅限写入且不支持 session_key。',
+    '异步返回 task_id、请求和实际模式。有 cwd 默认 read，否则 text。显式 read 需 allow_fallback:true 才能降级，默认 read 可传 false 禁止降级。写入必须显式传 mode:write 和 cwd。worktree 仅限写入且不支持 session_key。',
     writeSchema(true),
     false,
     true
   ),
   tool(
     'harness_status',
-    '按 task_id 或 task_ids（最多 100 项）查询任务，未传 ID 时可用 limit 列表查询。wait_ms 最多等待 150 秒，任一任务结束即返回。响应限制 512 KiB。',
+    '按 task_id 或 task_ids（最多 100 项）查询任务，未传 ID 时可用 limit 列表查询。wait_ms 最多等待 150 秒，任一任务结束即返回。单查可用 reply_offset 和 reply_length（默认 16384 字符）分段读取。响应限制 512 KiB。',
     status,
     true
   ),
@@ -260,7 +290,7 @@ export function availableTools(apps: boolean, readOnly: boolean) {
       if (t.name === 'harness_start')
         return tool(
           t.name,
-          '异步只读委派。有 cwd 默认 read，否则 text。返回 task_id。',
+          '异步只读委派。有 cwd 默认 read，否则 text。显式 read 需 allow_fallback:true 才能降级，默认 read 可传 false 禁止降级。返回 task_id、请求和实际模式。',
           object(read, 'harness', 'prompt'),
           true,
           true

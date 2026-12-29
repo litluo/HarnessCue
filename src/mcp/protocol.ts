@@ -1,3 +1,4 @@
+import { statusBudget } from '../storage/tasks.ts'
 import { monitorSummary } from './monitor.ts'
 import { sanitizeActivityText } from '../adapters/redaction.ts'
 import { monitorResource, readMonitor } from './resources.ts'
@@ -64,6 +65,14 @@ export function createProtocol(runtime: Runtime) {
       }
       return
     }
+    if (
+      method === 'tools/call' &&
+      record(params) &&
+      params.name === 'harness_status' &&
+      typeof id === 'string' &&
+      Buffer.byteLength(JSON.stringify(id)) > statusBudget - 1024
+    )
+      return rpcError(null, -32600, 'Request ID too long')
     const result = (result: unknown) => ({ jsonrpc: '2.0', id, result })
     const invalid = () => rpcError(id, -32602, 'Invalid params')
     if (!record(params)) return invalid()
@@ -115,7 +124,11 @@ export function createProtocol(runtime: Runtime) {
         return result({ tools: visible })
       case 'tools/call': {
         if (!apps && params.name === 'harness_app_snapshot')
-          return rpcError(id, -32602, 'harness_app_snapshot requires MCP Apps UI capability')
+          return rpcError(
+            id,
+            -32602,
+            'harness_app_snapshot 仅供 MCP Apps 看板使用。请确认宿主声明 UI 能力并放行该工具，重载 MCP 或新建会话。'
+          )
         if (
           runtime.readOnly &&
           (params.name === 'harness_run' || params.name === 'harness_worktrees')
@@ -146,7 +159,15 @@ export function createProtocol(runtime: Runtime) {
             if (controller.signal.aborted) return
             return result({ content: [{ type: 'text', text }] })
           }
-          const value = await executeTool(runtime, tool.name, args, signal)
+          // Reserve the actual escaped ID, content block and tasks wrapper.
+          const budget =
+            tool.name === 'harness_status'
+              ? statusBudget -
+                Buffer.byteLength(
+                  JSON.stringify(result({ content: [{ type: 'text', text: '{"tasks":[]}' }] }))
+                )
+              : undefined
+          const value = await executeTool(runtime, tool.name, args, signal, budget)
           if (controller.signal.aborted) return
           const failed =
             (tool.name === 'harness_ask' || tool.name === 'harness_run') &&
@@ -170,7 +191,10 @@ export function createProtocol(runtime: Runtime) {
             ...(failed ? { isError: true } : {}),
             ...(structured ? { structuredContent: value } : {})
           })
-          if (Buffer.byteLength(JSON.stringify(reply)) >= 1024 * 1024)
+          const bytes = Buffer.byteLength(JSON.stringify(reply))
+          if (budget !== undefined && bytes > statusBudget)
+            return rpcError(id, -32602, '响应预算不足，请缩短请求 ID 或缩小查询范围。')
+          if (bytes >= 1024 * 1024)
             return result({
               isError: true,
               content: [

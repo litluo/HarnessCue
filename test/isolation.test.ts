@@ -30,7 +30,10 @@ test('custom MCP and inherited Copilot grants cannot enable writes', async (t) =
   const r = new Runner()
   try {
     assert.equal(harnessAdapter('copilot').capabilities.supportsWrite, false)
-    assert.throws(() => r.start({ harness: 'copilot', cwd, prompt: 'write' }), /MCP/)
+    assert.throws(
+      () => r.start({ mode: 'write' as const, harness: 'copilot', cwd, prompt: 'write' }),
+      /MCP/
+    )
     assert.equal(r.db.tasks().length, 0)
     assert.ok(!existsSync(join(root, 'invocations')))
   } finally {
