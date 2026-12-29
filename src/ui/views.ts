@@ -34,7 +34,13 @@ function usage(task:Task){
   return 'Token '+parts.filter(([,n])=>n!==undefined).map(([label,n])=>label+' '+n?.toLocaleString()).join(' · ')
 }
 
-function worktreePanel(task:Task,remove:(id:string)=>void){
+function viewSection(data:Snapshot){
+  const section=el('section')
+  if(data.readOnly) section.append(el('p','warning','当前服务为只读模式'))
+  return section
+}
+
+function worktreePanel(task:Task,remove?:(id:string)=>void){
   const tree=task.worktree!
   const panel=el('section','worktree')
   const state={active:'使用中',retained:'已保留',removed:'已清理',failed:'异常'}[tree.status]
@@ -52,13 +58,13 @@ function worktreePanel(task:Task,remove:(id:string)=>void){
     if(tree.diff_stat) panel.append(el('pre','',tree.diff_stat))
     if(tree.diff_truncated) panel.append(el('p','meta','变更摘要可能不完整。'))
   }
-  if(!active(task) && tree.status==='retained' && !task.cleanup_incomplete)
+  if(remove && !active(task) && tree.status==='retained' && !task.cleanup_incomplete)
     panel.append(button('清理 Worktree',()=>remove(tree.worktree_id),'danger'))
   return panel
 }
 
 export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=>void,remove:(id:string)=>void){
-  const section=el('section')
+  const section=viewSection(data)
   const counts=el('div','stats')
   const running=data.tasks.filter(active).length
   const done=data.tasks.filter(t=>t.status==='succeeded').length
@@ -96,7 +102,7 @@ export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=
   panel.append(title,el('p','sub',model(current)+' · '+mode),el('p','path',current.cwd),
     el('p','meta',current.task_id),el('p','meta',new Date(current.created_at).toLocaleString()+' · '+duration(current.duration_ms)),
     el('p','meta',usage(current)))
-  if(current.worktree) panel.append(worktreePanel(current,remove))
+  if(current.worktree) panel.append(worktreePanel(current,data.readOnly?undefined:remove))
   if(current.warning) panel.append(el('p','warning',current.warning))
   if(current.error) panel.append(el('p','error',current.error))
   if(current.truncated) panel.append(el('p','warning','内容已截断，仅展示部分活动或回复。'))
@@ -114,7 +120,7 @@ export function tasks(data:Snapshot,select:(id:string)=>void,cancel:(id:string)=
 }
 
 export function harnesses(data:Snapshot,scan:()=>void){
-  const section=el('section')
+  const section=viewSection(data)
   const title=row(el('h2','','本机入口'),button('刷新扫描',scan))
   title.classList.add('tools')
   section.append(title)
@@ -124,7 +130,7 @@ export function harnesses(data:Snapshot,scan:()=>void){
     summary.append(el('strong','',harnessNames[h.id]),badge(h.status),el('span','meta','  '+(h.version??'')+' · '+h.models.length+' 个模型'))
     card.append(summary,el('p','path',h.path??'无可用入口'))
     const cap=h.capabilities
-    for(const label of [cap.supportsWorkspaceRead?'目录只读':'只读降级为纯文本',cap.supportsWrite?'支持写入':'禁止写入',
+    for(const label of [cap.supportsWorkspaceRead?'目录只读':'只读降级为纯文本',cap.supportsWrite?(data.readOnly?'CLI 支持写入，服务已禁用':'支持写入'):'禁止写入',
       cap.supportsSessionResume?'可续接':'不支持续接']) card.append(el('span','chip',label))
     if(h.note) card.append(el('p','sub',h.note))
     card.append(el('p','sub',cap.sessionNote))
@@ -142,8 +148,9 @@ export function harnesses(data:Snapshot,scan:()=>void){
 }
 
 export function sessions(data:Snapshot,reset:(item?:MonitorSession)=>void){
-  const section=el('section')
-  const title=row(el('h2','','会话绑定'),button('全部重置',()=>reset(),'danger'))
+  const section=viewSection(data)
+  const title=row(el('h2','','会话绑定'))
+  if(!data.readOnly) title.append(button('全部重置',()=>reset(),'danger'))
   title.classList.add('tools')
   if(!data.sessions.length) section.append(el('p','empty','暂无绑定会话'))
   else section.append(title)
@@ -151,7 +158,9 @@ export function sessions(data:Snapshot,reset:(item?:MonitorSession)=>void){
     const card=el('article','panel')
     const clear=button(item.masked?'标识已脱敏':'重置会话',()=>reset(item))
     clear.disabled=Boolean(item.masked)
-    card.append(row(el('h2','',item.session_key),clear),
+    const header=row(el('h2','',item.session_key))
+    if(!data.readOnly) header.append(clear)
+    card.append(header,
       el('p','sub',harnessNames[item.harness]+' · '+model(item)),el('p','path',item.cwd),
       el('p','meta','更新于 '+new Date(item.updated_at).toLocaleString()))
     section.append(card)

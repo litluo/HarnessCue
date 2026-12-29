@@ -44,10 +44,11 @@ export function harnessList(rows:Harness[]){
 export async function monitorSummary(r:Runner,signal:AbortSignal){
   const inventory=await r.list({},signal)
   signal.throwIfAborted()
-  const {running,queued,sessions}=r.db.monitorCounts()
+  const {running,queued,sessions,unsaved}=r.monitorCounts()
   const ready=inventory.filter(h=>h.status==='ready').map(h=>h.id)
   return '当前宿主未声明 MCP Apps UI 能力，以下为实时状态摘要。\n'+
     '运行中 '+running+' 个，排队中 '+queued+' 个，已绑定会话 '+sessions+' 个。\n'+
+    (unsaved?'有 '+unsaved+' 个已结束任务终态待补写 SQLite。\n':'')+
     '就绪 Harness '+ready.length+'/'+inventory.length+'：'+(ready.join('、')||'无')+'。'
 }
 
@@ -58,7 +59,6 @@ function taskView(task:Task,detail=false){
     delete view.reply
     delete view.activity
     delete view.error
-    delete view.warning
     if(view.cwd.length>240) view.cwd='…'+view.cwd.slice(-239)
     return view
   }
@@ -72,7 +72,7 @@ function taskView(task:Task,detail=false){
     else{
       view.cwd=view.cwd.slice(-512)
       view.error=view.error?.slice(0,1024)
-      view.warning=view.warning?.slice(0,1024)
+      view.warning=view.warning?.slice(-1024)
       view.reply=view.reply?.slice(0,1024)
       break
     }
@@ -105,5 +105,5 @@ export async function snapshot(r:Runner,args:Inputs['harness_app_snapshot'],sign
     sessions.push(item)
   }
   const trees=displayWorktrees(await r.worktrees({action:'list'}),22*1024)
-  return {tasks,detail,harnesses,sessions,worktrees:trees.worktrees,truncated:truncated||Boolean(trees.truncated)}
+  return {readOnly:r.readOnly,tasks,detail,harnesses,sessions,worktrees:trees.worktrees,truncated:truncated||Boolean(trees.truncated)}
 }

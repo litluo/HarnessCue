@@ -37,12 +37,13 @@ export async function monitorCleanup(runner:Runner,task_id:string,id:string){
     showModal(){this.open=true}
     close(){this.open=false;this.onclose()}
     querySelector(key:string){return elements[key]??=new Element()}
-    querySelectorAll(){return []}
+    querySelectorAll(key:string){return key==='nav button'?tabs:[]}
     createElement(){return new Element()}
     addEventListener(){}
     get text():string{return [this.textContent,...this.children.map(c=>c.text)].join(' ')}
     find(text:string):Element|undefined{return this.textContent===text?this:this.children.map(c=>c.find(text)).find(Boolean)}
   }
+  const tabs=['tasks','harnesses','sessions'].map(tab=>Object.assign(new Element(),{dataset:{tab}}))
   const document=Object.assign(new Element(),{documentElement:new Element(),body:new Element()})
   type Message={method:string;id:number;params:{protocolVersion:string;name:string;arguments:Record<string,string>}}
   let receive!:(event:unknown)=>void
@@ -75,6 +76,18 @@ export async function monitorCleanup(runner:Runner,task_id:string,id:string){
     const until=Date.now()+5000
     while(!elements.main.text.includes(label) && Date.now()<until) await delay(15)
     assert.ok(elements.main.text.includes(label),elements['#notice'].textContent)
+  }
+  if(runner.readOnly){
+    await wait('当前服务为只读模式')
+    assert.match(elements.main.text,/Worktree · 已保留/)
+    assert.doesNotMatch(elements.main.text,/清理 Worktree/)
+    tabs[1].onclick()
+    assert.match(elements.main.text,/当前服务为只读模式.*CLI 支持写入，服务已禁用/)
+    tabs[2].onclick()
+    assert.match(elements.main.text,/当前服务为只读模式.*会话绑定/)
+    assert.doesNotMatch(elements.main.text,/全部重置|重置会话/)
+    assert.deepEqual(calls,[])
+    return
   }
   await wait('清理 Worktree')
   assert.ok(elements.main.text.includes('tracked file.txt'))

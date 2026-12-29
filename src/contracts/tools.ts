@@ -46,7 +46,7 @@ export interface WorktreeResult {
   pending_updates?:number
   truncated?:boolean
 }
-export type Start=Request & {isolation?:Isolation} & ({mode?:'write';cwd:string}|{mode:'read'|'text'})
+export type Start=Request & {isolation?:Isolation} & ({mode:'write';cwd:string}|{mode?:'read'|'text'})
 export interface Task {
   task_id:string
   harness:HarnessId
@@ -88,6 +88,7 @@ export type MonitorTab='tasks'|'harnesses'|'sessions'
 export type MonitorHarness=Pick<Harness,'id'|'status'|'path'|'version'|'capabilities'|'models'|'reasoning'|'cliEfforts'|'configuredModel'|'defaultReasoning'> & {note?:string;truncated?:boolean}
 export type MonitorSession=Pick<Session,'harness'|'session_key'|'cwd'|'model'|'effort'|'updated_at'> & {masked?:boolean}
 export interface Snapshot {
+  readOnly?:boolean
   tasks:Task[]
   worktrees:ManagedWorktree[]
   detail?:Task

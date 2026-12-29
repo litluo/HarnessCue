@@ -1,3 +1,5 @@
+import {setTimeout as delay} from 'node:timers/promises'
+import {monitorCleanup} from './worktree-host.ts'
 import {spawnSync} from 'node:child_process'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -106,7 +108,7 @@ test('self-contained UI uses hash-authorized script and style with no external a
   assert.match(html,/harness_app_snapshot/)
 })
 
-test('build escapes case-insensitive CSS closing tags before hashing',t=>{
+test('UI --check detects missing and stale HTML without writing, escapes CSS before hashing',t=>{
   const root=mkdtempSync(join(process.cwd(),'hc-ui-test-'))
   t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}))
   const ui=join(root,'src','ui')
@@ -116,9 +118,20 @@ test('build escapes case-insensitive CSS closing tags before hashing',t=>{
   copyFileSync('src/ui/template.html',join(ui,'template.html'))
   writeFileSync(join(ui,'monitor.ts'),'void 0')
   writeFileSync(join(ui,'styles.css'),'/* </StYle><script>bad()</script> */')
-  const build=spawnSync(process.execPath,['scripts/build-ui.ts'],{cwd:root,stdio:'ignore',windowsHide:true,timeout:10000})
-  assert.equal(build.status,0,build.error?.message)
-  const html=readFileSync(join(ui,'monitor.generated.html'),'utf8')
+  const run=(cwd:string,...args:string[])=>spawnSync(process.execPath,['scripts/build-ui.ts',...args],
+    {cwd,stdio:'ignore',windowsHide:true,timeout:10000}).status
+  const target=join(ui,'monitor.generated.html')
+  assert.equal(run(process.cwd(),'--check'),0)
+  assert.equal(run(root,'--check'),1)
+  assert.ok(!existsSync(target))
+  assert.equal(run(root),0)
+  assert.equal(run(root,'--check'),0)
+  const html=readFileSync(target,'utf8')
+  writeFileSync(join(ui,'styles.css'),'body{color:blue}')
+  assert.equal(run(root,'--check'),1)
+  assert.equal(readFileSync(target,'utf8'),html)
+  assert.equal(run(root),0)
+  assert.equal(run(root,'--check'),0)
   assert.equal(html.match(/<\/style>/gi)?.length,1)
   const css=html.split('<style>')[1].split('</style>')[0]
   assert.ok(css.includes('bad()'))
@@ -337,4 +350,57 @@ test('Antigravity uses the live selection in both directions instead of stale de
   model='variant-high'
   await assert.rejects(run(),/effort/)
   assert.ok(!existsSync(join(root,'invocations')))
+})
+
+test('text monitor excludes only local pending terminals until their retry succeeds',async t=>{
+  const {cwd}=setup(t)
+  const r=new Runner(),peer=new Storage()
+  r.list=async()=>inventory()
+  const save=r.db.save.bind(r.db)
+  let failing=true
+  r.db.save=(task,path)=>{
+    if(failing && ['cancelled','succeeded'].includes(task.status)) throw new Error('fixture')
+    save(task,path)
+  }
+  try{
+    for(const status of ['running','queued'] as const)
+      peer.save({task_id:'peer-'+status,harness:'claude',cwd,mode:'read',effective_mode:'read',created_at:1,duration_ms:0,status})
+    const {call,handshake}=client(r)
+    await handshake({})
+    const summary=async()=> (await call('harness_open_monitor')).result.content[0].text
+    const input={harness:'claude' as const,cwd,mode:'read' as const,prompt:'ok'}
+    const running=r.start(input),queued=r.start(input)
+    assert.equal((await r.cancel(queued.task_id)).status,'cancelled')
+    assert.equal((await running.done).status,'succeeded')
+    assert.equal(r.db.monitorCounts().running,2)
+    assert.equal(r.db.monitorCounts().queued,2)
+    const pending=await summary()
+    assert.match(pending,/运行中 1.*排队中 1/)
+    assert.match(pending,/有 2 个已结束任务终态待补写 SQLite/)
+    failing=false
+    const until=Date.now()+3000
+    while(r.monitorCounts().unsaved && Date.now()<until) await delay(25)
+    const persisted=await summary()
+    assert.match(persisted,/运行中 1.*排队中 1/)
+    assert.doesNotMatch(persisted,/待补写/)
+    assert.equal(r.db.task(queued.task_id)?.status,'cancelled')
+    assert.equal(r.db.task(running.task_id)?.status,'succeeded')
+  }finally{failing=false;await r.close();peer.close()}
+})
+
+test('built read-only monitor labels CLI capabilities and hides cleanup and reset controls',async t=>{
+  const r=new Runner(new Storage(':memory:'),{readOnly:true})
+  r.list=async()=>inventory()
+  try{
+    const tree={worktree_id:'tree',repo_root:'repo',worktree_path:'tree',base_commit:'a'.repeat(40),
+      status:'retained' as const,changed_files:[],changed_files_total:0,diff_stat:''}
+    r.db.worktrees.register('task',tree)
+    r.db.save({task_id:'task',harness:'claude',cwd:'repo',mode:'write',effective_mode:'write',worktree:tree,
+      created_at:1,duration_ms:0,status:'succeeded'})
+    r.db.bind({session_key:'test',cwd:'repo',harness:'claude',mode:'read',nativeSessionId:'session',
+      model:null,requestedModel:null,effort:null,requestedEffort:null,updated_at:1})
+    const check=t.mock.method(r.db,'reconcileDeadOwners')
+    await monitorCleanup(r,'task','tree')
+    assert.ok(check.mock.callCount()>0 && check.mock.calls.every(call=>!call.arguments[0]))
+  }finally{await r.close()}
 })

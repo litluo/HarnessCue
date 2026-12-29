@@ -43,7 +43,17 @@ node src/cli.ts --print-config all
 
 重新加载宿主或重启会话后检查工具列表。插件可能给工具名添加前缀。请只在受信任的本机环境中注册，并在允许写入前核对目录和宿主授权。
 
-## 任务与工具
+## 只读异步审阅（`v0.2.0-rc.2`）
+
+如果宿主有单次调用超时，建议单独注册只读服务。运行 `node src/cli.ts --print-config codex --read-only`，可将 `codex` 换成其他目标或 `all`。模板会把 `--read-only` 写入服务启动参数。直接启动可用 `harnesscue --read-only`，也可设置 `HARNESSCUE_READ_ONLY=1` 或 `true` 后重启服务。
+
+1. 调用 `harness_start`，传入 `{"harness":"claude","cwd":"./","prompt":"检查错误处理，按风险排序"}`。请用目标项目目录替换 `./`。有 `cwd` 时默认 `read`，省略时默认 `text`。也可显式选择这两种模式。
+2. 用返回的 ID 调用 `harness_status`，例如 `{"task_id":"实际任务ID","wait_ms":150000,"include_activity":true}`。若仍在排队或运行，重复查询即可，无需再次启动任务。
+3. 需要提前停止时，在原宿主调用 `harness_cancel`，传入同一 `task_id`。
+
+只读服务不提供 `harness_run` 和 `harness_worktrees`，拒绝写入和 Worktree 隔离，`harness_sessions` 仅可列出绑定。看板可显示已有工作树，但不提供清理或会话重置。只读限制针对委派能力，本机任务、审阅结果和会话绑定仍会持久化。仅在可信环境使用。
+
+## 任务与工具（默认服务）
 
 | 模型可见工具 | 使用方式 |
 | --- | --- |
@@ -51,7 +61,7 @@ node src/cli.ts --print-config all
 | `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。缺少只读能力时降级为隔离纯文本，检查 `effective_mode`。 |
 | `harness_run` | 同步执行写任务。默认在指定 `cwd` 操作，可传 `isolation: "worktree"` 在独立目录中执行。 |
 | `harness_start` | 异步返回 `task_id`。默认 `write`，必须指定有效目录。审阅任务应显式传 `mode: "read"`。 |
-| `harness_status` | 传 `task_id` 或 `task_ids` 查询状态。可设 `include_activity: true` 查看近期活动，`wait_ms` 上限为 150000 毫秒（150 秒），任一目标结束即返回。 |
+| `harness_status` | 单查用 `task_id`，批量用 `task_ids`（1 至 100 项），两者不可混用。仅无 ID 的列表查询可传 `limit`（1 至 100）。不存在的 ID 不返回任务。可设 `include_activity: true` 查看近期活动，`wait_ms` 上限为 150000 毫秒（150 秒），任一目标结束即返回。 |
 | `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
 | `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
 | `harness_worktrees` | 用 `list` 查看托管工作树，`remove` 按 ID 删除一棵，`prune` 批量清理已结束且可安全删除的工作树。 |
@@ -152,6 +162,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | `HARNESSCUE_ENTRY_<ID>` | 指定入口绝对路径，例如 `HARNESSCUE_ENTRY_CODEX`、`HARNESSCUE_ENTRY_ANTIGRAVITY`。 |
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
+| `HARNESSCUE_READ_ONLY` | `1` 或 `true` 启用只读异步审阅，默认关闭。 |
 | `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |
 | `HARNESSCUE_IDLE_TIMEOUT_SEC` | 所有入口的默认空闲超时，默认 0 表示禁用。请求中的 `idle_timeout_sec` 优先。 |
 | `HARNESSCUE_CODEX_TRANSPORT` | 仅 Codex 生效，取值为 `exec`（默认）或 `app-server`。非法值会拒绝 Codex 调用。 |
@@ -159,10 +170,16 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | `HARNESSCUE_DEPTH`、`HARNESSCUE_MAX_DEPTH` | 默认深度 0、最大深度 1。子进程自动递增深度，达到上限拒绝再次委派。 |
 | `HARNESSCUE_APP_HTML` | 开发时覆盖看板路径。只使用可信的非空 UTF-8 普通文件，文件及祖先目录均不能是符号链接或 junction，大小严格小于 10 MiB。下一次读取资源时生效。 |
 
+## 跨宿主恢复与补写
+
+共享 SQLite 的服务在查询、等待和调度时检查其他宿主。宿主异常退出后，排队或运行中的任务会转成 `interrupted`，无需重启观察实例。运行中的写任务和未完成清理的工作树保留风险锁。请核对实际文件及进程后再决定是否重试。
+
+出现「终态写入 SQLite 失败，已安排补写」时，请保留原宿主，检查磁盘空间和数据库权限。补写成功后该提示自动消失。若关闭时仍有未保存记录，服务会向标准错误报告并以状态码 1 退出。请检查数据库同目录的 `<数据库文件名>.unpersisted-recovery.jsonl`。此文件仅供人工核对任务、风险、已移除工作树的摘要和待释放租约数量，不包含完整回复，也不会自动重放任务。内存库或目录不可写时可能没有应急文件。
+
 ## 排障
 
 - 入口为 `missing` 或 `unverified` 时，检查宿主的 PATH、启动脚本、执行权限和诊断原因。若出现 `EPERM`，确认宿主允许创建子进程和管道。
-- 看板空白时，重新运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
+- 看板空白时，先运行 `node scripts/build-ui.ts --check` 逐字节核对 HTML。此命令不会改写产物，已纳入 `pnpm check`。若文件缺失或不一致，运行 `pnpm build:ui`，检查资源路径并重新打开看板。宿主必须支持 MCP Apps 并允许加载内联资源。不要直接打开 HTML 文件替代宿主。
 - 即使任务已结束，回收常驻进程时仍可能补记清理告警。出现 `cleanup_incomplete` 时，先暂停相关任务，检查模型和 Git 残余进程，备份需保留的修改，再核实工作树登记与目录身份。风险写入 SQLite，所有共享此库的实例都会阻断风险目录及其父子目录的写入和清理，重启服务不会解除。异常退出留下的创建中、活动中或移除中登记同样需要人工核实。按下方步骤在本机处理。
 - 任务归属其他服务时，从原宿主取消。数据库关闭或宿主异常退出后，遗留任务可能显示为 `interrupted`。检查工作目录后再决定是否重试写入。
 - 本机任务结果与会话绑定会持久化。脱敏无法识别所有自定义秘密，请避免将凭据直接写进提示词、会话键或日志。
@@ -173,4 +190,4 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 
 1. 用 `harnesscue --risks` 或 `harnesscue --risks --json` 核对 ID、目录、宿主 PID 和任务状态。停止相关宿主，确认子进程和 Git 进程均已退出，备份修改。
 2. 用 `harnesscue --unlock <id>` 预览关联任务和工作树，逐项核实后再运行 `harnesscue --unlock <id> --confirm`。批量处理时先用 `harnesscue --unlock-all` 预览，确认全部范围后再用 `harnesscue --unlock-all --confirm`。
-3. 复查 `--risks`。仍在运行、宿主活跃或无法确认退出的记录会被拒绝。异常退出遗留的运行记录需先由服务启动恢复为终态。解除只清除风险标记，不终止进程、不删除目录，也不提供 MCP 解锁工具。
+3. 复查 `--risks`。仍在运行、宿主活跃或无法确认退出的记录会被拒绝。异常退出遗留的运行记录需先由服务查询或启动恢复为终态。解除只清除风险标记，不终止进程、不删除目录，也不提供 MCP 解锁工具。

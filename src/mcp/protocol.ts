@@ -4,7 +4,7 @@ import {monitorResource,readMonitor} from './resources.ts'
 import type {Runtime} from './tools.ts'
 import {DomainError} from '../adapters/utils.ts'
 import {appVersion} from '../contracts/tools.ts'
-import {tools,textTools,record,valid} from './schema.ts'
+import {availableTools,record,valid} from './schema.ts'
 import {executeTool} from './tools.ts'
 
 type Id=string|number
@@ -21,6 +21,7 @@ export function batchError(message:unknown[]){
 
 export function createProtocol(runtime:Runtime){
   let apps=false
+  let visible=availableTools(false,runtime.readOnly)
   let state:'uninitialized'|'initializing'|'ready'|'closed'='uninitialized'
   const close=()=>{state='closed'}
   if(runtime.shutdownSignal.aborted) close()
@@ -64,6 +65,7 @@ export function createProtocol(runtime:Runtime){
         const extensions=params.capabilities.extensions
         const ui=record(extensions) && extensions['io.modelcontextprotocol/ui']
         apps=record(ui) && Array.isArray(ui.mimeTypes) && ui.mimeTypes.includes(monitorResource.mimeType)
+        visible=availableTools(apps,runtime.readOnly)
         state='initializing'
         return result({protocolVersion:params.protocolVersion==='2024-11-05'?'2024-11-05':'2025-03-26',
           capabilities:{tools:{listChanged:false},resources:{listChanged:false}},serverInfo:{name:'HarnessCue',version:appVersion}})
@@ -74,11 +76,13 @@ export function createProtocol(runtime:Runtime){
         if(params.uri!==monitorResource.uri) return rpcError(id,-32002,'Resource not found')
         try{return result(await readMonitor())}
         catch{return rpcError(id,-32603,'Monitor HTML unavailable or invalid. Run pnpm build:ui.')}
-      case 'tools/list':return result({tools:apps?tools:textTools})
+      case 'tools/list':return result({tools:visible})
       case 'tools/call':{
         if(!apps && params.name==='harness_app_snapshot')
           return rpcError(id,-32602,'harness_app_snapshot requires MCP Apps UI capability')
-        const tool=tools.find(t=>t.name===params.name)
+        if(runtime.readOnly && (params.name==='harness_run' || params.name==='harness_worktrees'))
+          return rpcError(id,-32602,'只读服务未启用该工具。')
+        const tool=visible.find(t=>t.name===params.name)
         const args=params.arguments===undefined?{}:params.arguments
         if(!tool || !record(args)) return invalid()
         if((tool.name==='harness_start' || tool.name==='harness_run') && args.isolation==='worktree'){

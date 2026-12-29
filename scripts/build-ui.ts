@@ -23,6 +23,19 @@ try{
   const css=read('styles.css').replace(/<\/style/gi,'<\\/style')
   const html=read('template.html').replace('SCRIPT_HASH',hash(script)).replace('STYLE_HASH',hash(css))
     .replace('/* STYLES */',()=>css).replace('/* SCRIPT */',()=>script)
-  writeFileSync(join(root,'monitor.generated.html'),html)
-  console.log('monitor.generated.html',Buffer.byteLength(html),'bytes')
+  const target=join(root,'monitor.generated.html')
+  if(process.argv.includes('--check')){
+    let existing:Buffer|undefined
+    try{existing=readFileSync(target)}catch(error){
+      if((error as NodeJS.ErrnoException).code!=='ENOENT') throw error
+    }
+    if(existing?.equals(Buffer.from(html))) console.log('monitor.generated.html OK')
+    else{
+      console.error('monitor.generated.html '+(existing?'与源码不一致':'缺失')+'，请运行 pnpm build:ui 重新生成。')
+      process.exitCode=1
+    }
+  }else{
+    writeFileSync(target,html)
+    console.log('monitor.generated.html',Buffer.byteLength(html),'bytes')
+  }
 }finally{rmSync(temp,{recursive:true,force:true})}

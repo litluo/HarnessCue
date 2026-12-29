@@ -1,6 +1,6 @@
 {
   "name": "harnesscue",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0-rc.2",
   "description": "极简本地优先的多 Harness MCP 调度桥（HarnessCue）",
   "license": "Apache-2.0",
   "private": true,
@@ -16,7 +16,7 @@
     "mcp": "node src/cli.ts",
     "doctor": "node src/cli.ts --doctor",
     "build:ui": "node scripts/build-ui.ts",
-    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && node scripts/build-ui.ts --check",
     "test": "node --test --test-isolation=none \"test/**/*.test.ts\""
   },
   "dependencies": {

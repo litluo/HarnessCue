@@ -50,7 +50,9 @@ export class Worktrees {
   private db:DatabaseSync
   private owner:string
   private pendingRemovals=new Map<string,{taskId:string;cleanedAt:number}>()
-  constructor(db:DatabaseSync,owner:string){
+  private reconcile:()=>void
+  constructor(db:DatabaseSync,owner:string,reconcile:()=>void){
+    this.reconcile=reconcile
     this.db=db
     this.owner=owner
     db.exec(`CREATE TABLE IF NOT EXISTS worktrees(
@@ -113,8 +115,14 @@ export class Worktrees {
   writerConflict(cwd:string,taskId?:string){
     const rows=this.db.prepare("SELECT id,owner,effective_cwd FROM tasks WHERE status='running' AND effective_cwd IS NOT NULL")
     let local=false
-    for(const row of rows.iterate()){
+    for(const row of rows.all()){
       if(row.id===taskId || !overlaps(cwd,String(row.effective_cwd))) continue
+      if(row.owner!==this.owner && !this.db.isTransaction && inactive(String(row.owner))){
+        this.reconcile()
+        const reason=this.writeBlockReason(cwd,taskId)
+        if(reason) throw new DomainError(reason)
+        continue
+      }
       if(row.owner!==this.owner) throw new DomainError('其他宿主正在写入重叠目录，请等待完成或改用 isolation: worktree 并行。')
       local=true
     }
@@ -126,6 +134,10 @@ export class Worktrees {
       .run(identity,Date.now(),row.summary.worktree_id,row.task_id,this.owner)
     if(!result.changes) throw new DomainError('工作树创建登记已变更。')
     row.identity=identity
+  }
+  pendingRemovalSummaries(){
+    return Array.from(this.pendingRemovals,([worktree_id,{taskId,cleanedAt}])=>
+      ({kind:'removal',worktree_id,task_id:taskId,cleaned_at:cleanedAt}))
   }
   get hasPendingRemovals(){return this.pendingRemovals.size>0}
   // Git has already finished. Retry only the owner-checked removing -> removed update.
@@ -206,11 +218,11 @@ export class Worktrees {
       throw new DomainError('工作树归属或状态已变更。')
     this.update(row,{...tree,repo_root:row.summary.repo_root,worktree_path:row.summary.worktree_path},unsafe||row.unsafe)
   }
-  recover(){
-    const rows=this.db.prepare(select+" WHERE w.status IN ('creating','active','removing')").all()
+  recover(owners:string[]){
+    const rows=this.db.prepare(select+` WHERE w.status IN ('creating','active','removing')
+      AND w.owner IN (SELECT value FROM json_each(?))`).all(JSON.stringify(owners))
     for(const raw of rows){
       const row=decode(raw)
-      if(!inactive(row.owner)) continue
       const task=this.db.prepare('SELECT snapshot FROM tasks WHERE id=?').get(row.task_id)
       const prior:WorktreeSummary|undefined=task && JSON.parse(String(task.snapshot)).worktree
       const saved=prior?.worktree_id===row.summary.worktree_id && prior.status!=='active'?prior:undefined

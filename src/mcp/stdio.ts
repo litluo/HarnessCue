@@ -45,7 +45,7 @@ export async function serve(input:Readable,output:Writable,runner:Runner,signal?
   const handle=createProtocol(runner)
   const pending=new Set<Promise<void>>()
   const shutdown=new AbortController()
-  let closing:Promise<void>|undefined
+  let closing:ReturnType<Runner['close']>|undefined
   let count=0,queued=0,tail=Promise.resolve()
 
   function close(){
@@ -101,7 +101,11 @@ export async function serve(input:Readable,output:Writable,runner:Runner,signal?
     close()
     await Promise.allSettled(pending)
     await tail
-    await closing
+    const result=await closing
+    if(result?.unpersisted){
+      console.error('关闭时仍有 '+result.unpersisted+' 条记录未写入 SQLite。',result.fallbackPath?'应急记录：'+result.fallbackPath:'未生成应急记录。')
+      process.exitCode=1
+    }
     signal?.removeEventListener('abort',stop)
     input.off('close',close)
     output.off('error',stop)
@@ -109,12 +113,12 @@ export async function serve(input:Readable,output:Writable,runner:Runner,signal?
   }
 }
 
-export async function stdio(){
+export async function stdio(readOnly?:boolean){
   const shutdown=new AbortController()
   const stop=()=>shutdown.abort()
   process.once('SIGINT',stop)
   process.once('SIGTERM',stop)
-  try{await serve(process.stdin,process.stdout,new Runner(),shutdown.signal)}
+  try{await serve(process.stdin,process.stdout,new Runner({readOnly}),shutdown.signal)}
   finally{
     process.off('SIGINT',stop)
     process.off('SIGTERM',stop)

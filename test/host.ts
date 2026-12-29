@@ -7,7 +7,7 @@ import {createInterface} from 'node:readline'
 // stdout goes directly to a file, including any accidental non-JSON output.
 const bridge=`
 $ErrorActionPreference='Stop'
-$start=[System.Diagnostics.ProcessStartInfo]::new($env:FIXTURE_NODE,'--import ./test/windows-files.mjs src/cli.ts')
+$start=[System.Diagnostics.ProcessStartInfo]::new($env:FIXTURE_NODE,('--import ./test/windows-files.mjs src/cli.ts '+$env:FIXTURE_CLI_FLAG))
 $start.UseShellExecute=$false
 $start.CreateNoWindow=$true
 $start.RedirectStandardInput=$true
@@ -31,9 +31,10 @@ try {
 } finally { $child.StandardInput.Close(); $watcher.Dispose() }
 `
 
-export function host(root:string,onLine:(line:string)=>void){
+export function host(root:string,onLine:(line:string)=>void,readOnly=false){
+  const flags=readOnly?['--read-only']:[]
   try{
-    const child=spawn(process.execPath,['src/cli.ts'],{stdio:['pipe','pipe','inherit']})
+    const child=spawn(process.execPath,['src/cli.ts',...flags],{stdio:['pipe','pipe','inherit']})
     createInterface({input:child.stdout}).on('line',onLine)
     return {child,send:(line:string)=>child.stdin.write(line+'\n'),end:()=>child.stdin.end()}
   }catch(e){
@@ -43,7 +44,7 @@ export function host(root:string,onLine:(line:string)=>void){
   writeFileSync(request,'')
   const fd=openSync(response,'w')
   const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',bridge],{
-    env:{...process.env,FIXTURE_NODE:process.execPath,FIXTURE_REQUESTS:request},
+    env:{...process.env,FIXTURE_CLI_FLAG:flags.join(' '),FIXTURE_NODE:process.execPath,FIXTURE_REQUESTS:request},
     windowsHide:true,stdio:['ignore',fd,'inherit']
   })
   closeSync(fd)

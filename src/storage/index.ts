@@ -3,7 +3,7 @@ import {Worktrees,immediate} from './worktrees.ts'
 import {DatabaseSync} from 'node:sqlite'
 import {mkdirSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {join,dirname} from 'node:path'
+import {join,dirname,resolve} from 'node:path'
 import type {Task,Session,SessionFilter} from '../contracts/tools.ts'
 
 import {inactive,registerOwner,retireOwner} from './owner.ts'
@@ -31,6 +31,7 @@ function migrate(db:DatabaseSync){
     }
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_active_writers ON tasks(effective_cwd)
         WHERE status IN ('queued','running') AND effective_cwd IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_active_owners ON tasks(owner) WHERE status IN ('queued','running');
       CREATE INDEX IF NOT EXISTS tasks_write_risk ON tasks(effective_cwd)
         WHERE effective_cwd IS NOT NULL AND json_extract(snapshot,'$.cleanup_incomplete')=1`)
     const names=db.prepare('PRAGMA table_info(sessions)').all().map(r=>r.name)
@@ -41,11 +42,15 @@ function migrate(db:DatabaseSync){
 }
 
 export class Storage {
+  readonly path:string
+  private nextCheck=0
+  private recoveryFailed=false
   readonly worktrees:Worktrees
   readonly owner=registerOwner()
   private db:DatabaseSync
   private pendingReleases=new Map<Lease,Session|null|undefined>()
   constructor(path=databasePath()){
+    this.path=path===':memory:'?path:resolve(path)
     if(path!==':memory:') mkdirSync(dirname(path),{recursive:true,mode:0o700})
     this.db=new DatabaseSync(path)
     this.db.exec(`
@@ -59,24 +64,42 @@ export class Storage {
         PRIMARY KEY(session_key,harness,cwd)
       );
     `)
-    this.worktrees=new Worktrees(this.db,this.owner)
+    this.worktrees=new Worktrees(this.db,this.owner,()=>this.reconcileDeadOwners(true))
     migrate(this.db)
     this.recover()
   }
-  recover(){
-    const pending=this.db.prepare("SELECT id,owner FROM tasks WHERE status IN ('queued','running')").all()
-    const interrupt=this.db.prepare(`
-      UPDATE tasks SET status='interrupted',preview=NULL,snapshot=json_set(snapshot,
+  recover(){this.reconcileDeadOwners(true)}
+  // A failed recovery must not hide readable snapshots or authorize new writes.
+  reconcileForRead(force=false){
+    try{this.reconcileDeadOwners(force)}catch{/* read the last committed state */}
+  }
+  reconcileDeadOwners(force=false){
+    const now=performance.now()
+    if(!force && now<this.nextCheck){
+      if(this.recoveryFailed) throw new DomainError('外部宿主恢复失败，请检查 SQLite 后重试。')
+      return
+    }
+    this.nextCheck=now+300
+    this.recoveryFailed=true
+    this.recoverInactiveOwners()
+    this.recoveryFailed=false
+  }
+  private recoverInactiveOwners(){
+    const owners=this.db.prepare(`SELECT owner FROM tasks WHERE status IN ('queued','running') AND owner<>?
+      UNION SELECT owner FROM worktrees WHERE status IN ('creating','active','removing') AND owner<>?`)
+      .all(this.owner,this.owner).map(row=>String(row.owner)).filter(inactive)
+    if(!owners.length) return
+    // Check liveness before taking a write lock. Recheck ownership and state in the UPDATE.
+    const interrupt=this.db.prepare(`UPDATE tasks SET status='interrupted',preview=NULL,
+      snapshot=json_set(CASE WHEN status='running' AND effective_cwd IS NOT NULL
+        THEN json_set(snapshot,'$.cleanup_incomplete',json('true')) ELSE snapshot END,
         '$.status','interrupted','$.finished_at',?,
-        '$.cleanup_incomplete',CASE WHEN status='running' AND effective_cwd IS NOT NULL THEN json('true')
-          ELSE json_extract(snapshot,'$.cleanup_incomplete') END,
         '$.duration_ms',max(0,?-coalesce(json_extract(snapshot,'$.started_at'),json_extract(snapshot,'$.created_at'))))
-      WHERE id=? AND owner=? AND status IN ('queued','running')`)
-    const now=Date.now()
-    const dead=pending.filter(row=>inactive(String(row.owner)))
+      WHERE owner=? AND status IN ('queued','running')`)
+    const at=Date.now()
     immediate(this.db,()=>{
-      for(const row of dead) interrupt.run(now,now,row.id,row.owner)
-      this.worktrees.recover()
+      for(const owner of owners) interrupt.run(at,at,owner)
+      this.worktrees.recover(owners)
     })
   }
   save(task:Task,effectiveCwd?:string){
@@ -116,11 +139,14 @@ export class Storage {
         WHERE task_id=? AND status!='removed'`).run(Date.now(),taskId)
     })
   }
-  monitorCounts(){
-    return this.db.prepare(`SELECT
-      (SELECT count(*) FROM tasks WHERE status='running') AS running,
-      (SELECT count(*) FROM tasks WHERE status='queued') AS queued,
-      (SELECT count(*) FROM sessions WHERE snapshot!='null') AS sessions`).get()!
+  monitorCounts(excludeLocal:string[]=[]){
+    this.reconcileForRead()
+    return this.db.prepare(`SELECT count(*) FILTER (WHERE status='running') AS running,
+      count(*) FILTER (WHERE status='queued') AS queued,
+      (SELECT count(*) FROM sessions WHERE snapshot!='null') AS sessions
+      FROM tasks WHERE status IN ('queued','running')
+        AND NOT (owner=? AND id IN (SELECT value FROM json_each(?)))`)
+      .get(this.owner,JSON.stringify(excludeLocal))!
   }
   statuses(ids?:string[],limit=20){
     const filter=ids?.length?'WHERE id IN (SELECT value FROM json_each(?))':''
@@ -145,6 +171,7 @@ export class Storage {
   tasks(ids?:string[],limit=20):Task[]{
     return this.statuses(ids,limit).map(({id})=>this.task(id)!)
   }
+  get pendingReleaseCount(){return this.pendingReleases.size}
   get hasPendingReleases(){return this.pendingReleases.size>0}
   flushLeases(){
     const deadline=Date.now()+100
@@ -194,8 +221,8 @@ export class Storage {
     return Number(this.db.prepare("UPDATE sessions SET snapshot='null',version=version+1,leaseOwner=NULL "+
       where+" AND (snapshot!='null' OR leaseOwner IS NOT NULL)").run(...values).changes)
   }
-  close(){
-    this.flushLeases()
+  close({flushLeases=true}={}){
+    if(flushLeases) this.flushLeases()
     if(this.pendingReleases.size) console.error('关闭时仍有未释放的会话租约',this.pendingReleases.size)
     this.db.close()
     retireOwner(this.owner)

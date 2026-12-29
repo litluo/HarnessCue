@@ -4,7 +4,7 @@ import {scanHarnesses} from './harnesses/index.ts'
 import {stdio} from './mcp/stdio.ts'
 
 const args=process.argv.slice(2)
-if(!args.length) await stdio().catch(error=>{
+if(!args.length || (args.length===1 && args[0]==='--read-only')) await stdio(args.length?true:undefined).catch(error=>{
   console.error('stdio transport stopped',error.code??error.message)
   process.exitCode=1
 })
@@ -28,6 +28,6 @@ else if(args.includes('--doctor')){
     for(const h of harnesses) console.log(h.id,h.status,h.version??'',h.path??'',h.preferenceError??h.candidates.find(c=>c.path===h.path)?.note??'')
   }
 }else{
-  console.log('HarnessCue '+appVersion+'\n  harnesscue  启动 stdio MCP 服务\n  --doctor [--json]  探测本机入口\n  --print-config [antigravity|codex|claude|dsh|copilot|all] [--json]  输出注册模板\n  --risks [--json]  查看未确认清理的风险锁\n  --unlock <id> [--confirm]  预览或确认解除关联风险锁\n  --unlock-all [--confirm]  预览或确认解除所有可解除风险锁\n  --version  版本\n  --help  帮助')
+  console.log('HarnessCue '+appVersion+'\n  harnesscue [--read-only]  启动 stdio MCP 服务，可选只读异步模式（HARNESSCUE_READ_ONLY=1）\n  --doctor [--json]  探测本机入口\n  --print-config [antigravity|codex|claude|dsh|copilot|all] [--read-only] [--json]  输出注册模板\n  --risks [--json]  查看未确认清理的风险锁\n  --unlock <id> [--confirm]  预览或确认解除关联风险锁\n  --unlock-all [--confirm]  预览或确认解除所有可解除风险锁\n  --version  版本\n  --help  帮助')
   if(!args.includes('--help')) process.exitCode=1
 }

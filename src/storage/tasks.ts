@@ -43,7 +43,7 @@ export function boundedTasks(rows:Iterable<Task>,count:number){
         task.error=task.error?.slice(0,256)
       }
       if(size(task)>budget && task.worktree) task.worktree=compactWorktree(task.worktree)
-      if(size(task)>budget) task={...task,cwd:'',reply:undefined,phase:undefined,error:undefined,warning:undefined}
+      if(size(task)>budget) task={...task,cwd:'',reply:undefined,phase:undefined,error:undefined,warning:task.warning?.slice(-256)}
       if(size(task)>budget) delete task.worktree
     }
     remaining-=size(task)

@@ -17,6 +17,7 @@ import {Storage} from '../storage/index.ts'
 import {codexTransport,concurrency,delegation,idleTimeout,queuedLimit,queuedPromptBytes} from './environment.ts'
 import {createWorktree,executionDirectory,finishWorktree,planWorktree,removeWorktree,type WorktreePlan} from './worktree.ts'
 import {managed,type TreeRecord} from '../storage/worktrees.ts'
+import {emergencyRecord} from '../storage/emergency.ts'
 import {execute,type Turn} from './execute.ts'
 
 type Job={
@@ -41,7 +42,12 @@ export function directory(path:string){
   }catch{}
   throw new DomainError('cwd 必须是存在且可访问的目录。')
 }
+type RunnerOptions={readOnly?:boolean}
+function pendingCopy(task:Task){
+  return {...task,warning:[task.warning,'终态写入 SQLite 失败，已安排补写。'].filter(Boolean).join(' ')}
+}
 export class Runner {
+  readonly readOnly:boolean
   readonly db:Storage
   private codexPool=new CodexPool()
   private max=concurrency()
@@ -60,8 +66,9 @@ export class Runner {
   private running=0
   private managing=new Set<Promise<WorktreeResult>>()
 
-  constructor(db=new Storage()){
-    this.db=db
+  constructor(db:Storage|RunnerOptions=new Storage(),options:RunnerOptions={}){
+    this.db=db instanceof Storage?db:new Storage()
+    this.readOnly=(db instanceof Storage?options:db).readOnly??/^(1|true)$/i.test(process.env.HARNESSCUE_READ_ONLY??'')
     for(const {id} of harnessAdapters)
       this.scans.set(id,harnessInventory(undefined,{id,signal:this.shutdownSignal}))
   }
@@ -83,7 +90,11 @@ export class Runner {
     delegation()
     this.shutdownSignal.throwIfAborted()
     signal?.throwIfAborted()
-    const {harness,mode='write',model,effort,session_key}=input
+    const {harness,model,effort,session_key}=input
+    const mode=input.mode??(this.readOnly?(input.cwd?'read':'text'):'write')
+    if(this.readOnly && (mode!=='read' && mode!=='text' || input.isolation==='worktree'))
+      throw new DomainError('只读服务禁止写入和 Worktree 隔离。')
+    if(mode==='write') this.db.reconcileDeadOwners()
     const appServer=harness==='codex' && codexTransport()==='app-server'
     const idle_timeout_sec=idleTimeout(input.idle_timeout_sec)
     if(!input.prompt.trim() || (model!==undefined && !isModelId(model)) || (effort!==undefined && !isEffortId(effort)))
@@ -130,6 +141,7 @@ export class Runner {
   }
   private pump(){
     if(this.shutdownSignal.aborted) return
+    if(this.running>=this.max || !this.jobs.size) return
     const waiting:string[]=[]
     for(const job of this.jobs.values()){
       if(this.running>=this.max) break
@@ -138,6 +150,7 @@ export class Runner {
       if(job.task.mode==='write'){
         const path=writePath(job)
         try{
+          this.db.reconcileDeadOwners()
           this.checkWrite(path)
           // Reserve earlier waiters' scopes too, so sibling writes cannot starve their parent.
           if(locked || waiting.some(earlier=>overlaps(earlier,path)) || this.db.worktrees.writerConflict(path)){
@@ -164,7 +177,7 @@ export class Runner {
       const task=this.jobs.get(taskId)?.task??this.unsaved.get(taskId)
       if(task){
         task.cleanup_incomplete=true
-        task.warning=message
+        task.warning=[task.warning,message].filter(Boolean).join(' ')
       }
       console.error(message,taskId)
       try{this.db.markWriteRisk(taskId,message)}
@@ -296,13 +309,13 @@ export class Runner {
     const {task}=job
     task.finished_at=Date.now()
     task.duration_ms=task.finished_at-(task.started_at??task.created_at)
-    const safe=safeTask(task)
+    let safe=safeTask(task)
     for(let attempt=1;attempt<=3;attempt++){
       try{this.db.save(safe);break}
       catch{
         if(attempt<3) continue
-        this.unsaved.set(task.task_id,{...safe})
-        safe.warning=[safe.warning,'终态写入 SQLite 失败，已安排补写。'].filter(Boolean).join(' ')
+        this.unsaved.set(task.task_id,safe)
+        safe=pendingCopy(safe)
         console.error(safe.warning,task.task_id)
         this.scheduleFlush()
       }
@@ -326,6 +339,9 @@ export class Runner {
   }
   worktrees(args:Inputs['harness_worktrees'],signal=this.shutdownSignal){
     this.shutdownSignal.throwIfAborted()
+    if(this.readOnly && args.action!=='list') throw new DomainError('只读服务禁止清理工作树。')
+    if(args.action==='list') this.db.reconcileForRead()
+    else this.db.reconcileDeadOwners(!args.dry_run)
     const pending=this.manage(args,AbortSignal.any([signal,this.shutdownSignal]))
     this.managing.add(pending)
     const done=()=>this.managing.delete(pending)
@@ -386,10 +402,25 @@ export class Runner {
     return {worktrees:[],removed,skipped,pending_updates:pending||undefined,skipped_dirty,skipped_dirty_count:dirty,
       ...(dry_run?{dry_run,would_remove,would_remove_count:planned}:{}),truncated:dirty>100 || planned>100}
   }
-  resetSessions(filter:SessionFilter){return this.db.reset(filter)}
+  resetSessions(filter:SessionFilter){
+    if(this.readOnly) throw new DomainError('只读服务禁止重置会话。')
+    return this.db.reset(filter)
+  }
+  private storedTask(id:string){
+    const pending=this.unsaved.get(id)
+    return pending?pendingCopy(pending):this.db.task(id,true)
+  }
+  monitorCounts(){
+    const {running,queued,sessions}=this.db.monitorCounts([...this.unsaved.keys()])
+    return {running,queued,sessions,unsaved:this.unsaved.size}
+  }
   async cancel(id:string){
     const job=this.jobs.get(id)
-    const task=job?await this.stop(job):this.unsaved.get(id)??this.db.task(id,true)
+    let task=job?await this.stop(job):this.storedTask(id)
+    if(!job && task && (task.status==='queued' || task.status==='running')){
+      this.db.reconcileForRead(true)
+      task=this.db.task(id,true)
+    }
     if(!task) throw new DomainError('任务不存在。')
     if(task.status==='queued' || task.status==='running')
       throw new DomainError('任务归属其他服务实例，请从启动该任务的宿主取消。')
@@ -398,7 +429,7 @@ export class Runner {
   private *snapshots(ids:string[],includeActivity=false){
     for(const id of ids){
       const live=this.jobs.get(id)?.task
-      const task=live?safeTask(live):this.unsaved.get(id)??this.db.task(id,true)
+      const task=live?safeTask(live):this.storedTask(id)
       if(!task) continue
       const duration_ms=task.finished_at?task.duration_ms:Date.now()-(task.started_at??task.created_at)
       yield {...task,duration_ms,activity:includeActivity?task.activity:undefined}
@@ -406,8 +437,16 @@ export class Runner {
   }
   async waitForTasks(options:Inputs['harness_status'],signal=this.shutdownSignal){
     const {task_id,task_ids,include_activity,wait_ms=0,limit}=options
-    const ids=task_id?[task_id,...task_ids??[]]:task_ids
-    const rows=this.db.statuses(ids,Math.min(100,limit??ids?.length??20))
+    const ids=task_id!==undefined || task_ids!==undefined?
+      [...new Set([...(task_id!==undefined?[task_id]:[]),...task_ids??[]])]:undefined
+    if(ids && (!ids.length || ids.length>100)) throw new DomainError('任务 ID 去重后必须为 1 至 100 项。')
+    if(limit!==undefined && (!Number.isInteger(limit) || limit<1 || limit>100 || limit<(ids?.length??0)))
+      throw new DomainError('limit 必须为 1 至 100 且不能小于去重后的任务 ID 数量。')
+    const local=ids?.map(id=>this.jobs.get(id)?.task??this.unsaved.get(id))
+    const known=local?.every(task=>task!==undefined)
+    if(!known) this.db.reconcileForRead()
+    const rows=known?local.map(({task_id:id,status})=>({id,status,owner:this.db.owner})):
+      this.db.statuses(ids,ids?.length??limit??20)
     const pending=rows.filter(row=>!this.unsaved.has(row.id) && ['queued','running'].includes(row.status))
     if(wait_ms>0 && pending.length && pending.length===rows.length && !signal.aborted){
       const remote=pending.filter(row=>row.owner!==this.db.owner).map(row=>row.id)
@@ -418,6 +457,7 @@ export class Runner {
         // Local jobs publish completion. Only foreign owners need bounded SQLite checks.
         const poll=remote.length?setInterval(()=>{
           try{
+            this.db.reconcileForRead()
             if(this.db.statuses(remote,remote.length).some(r=>!['queued','running'].includes(r.status))) finish()
           }catch(error){reject(error);finish()}
         },150):undefined
@@ -432,7 +472,7 @@ export class Runner {
         signal.addEventListener('abort',finish,{once:true})
       })
     }
-    return boundedTasks(this.snapshots(rows.map(row=>row.id),include_activity),rows.length)
+    return boundedTasks(this.snapshots(ids??rows.map(row=>row.id),include_activity),rows.length)
   }
   async close(){
     this.shutdown.abort()
@@ -447,6 +487,8 @@ export class Runner {
     if(this.db.worktrees.hasPendingRemovals) console.error('关闭时仍有已删除工作树的登记未落盘。')
     for(let i=0;i<3 && this.pendingRisks.size;i++) this.flushRisks()
     if(this.pendingRisks.size) console.error('关闭时仍有写入风险标记未落盘。',this.pendingRisks.size)
-    this.db.close()
+    for(let i=0;i<3 && this.db.hasPendingReleases;i++) this.db.flushLeases()
+    try{return emergencyRecord(this.db,this.unsaved,this.pendingRisks)}
+    finally{this.db.close({flushLeases:false})}
   }
 }

@@ -1,7 +1,11 @@
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {setup} from './helpers.ts'
+import {env} from './worktree-fixture.ts'
 import {host} from './host.ts'
 import {tools,valid} from '../src/mcp/schema.ts'
 import {createProtocol} from '../src/mcp/protocol.ts'
@@ -58,7 +62,9 @@ test('protocol versions, invalid requests, strict tool schemas',async()=>{
   }finally{await r.close()}
 })
 
-test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous cancellation',{timeout:20000},async t=>{
+for(const mode of ['default','flag','env','failure']) test('stdio real CLI: monitor, tools and cancellation '+mode,{timeout:25000},async t=>{
+  const exitCode=mode==='failure'?1:0
+  env(t,'HARNESSCUE_READ_ONLY',mode==='env'?'1':'0')
   const {root,cwd}=setup(t)
   // Keep the full monitor scan offline on developer machines.
   for(const name of ['CODEX','DSH','ANTIGRAVITY','COPILOT']){
@@ -75,7 +81,7 @@ test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous
     assert.ok(resolve,'unexpected stdout: '+line)
     pending.delete(message.id)
     resolve(message)
-  })
+  },mode==='flag')
   const exit=once(server.child,'close')
   t.signal.addEventListener('abort',()=>{if(server.child.exitCode===null) server.end()},{once:true})
   function request(method:string,params:unknown={}){
@@ -105,6 +111,51 @@ test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous
     assert.equal(uri,'ui://harnesscue/monitor.html')
     assert.match((await request('resources/read',{uri})).result.contents[0].text,/HarnessCue Monitor/)
     const listed=(await request('tools/list')).result.tools
+    if(mode==='failure'){
+      const sql=new DatabaseSync(process.env.HARNESSCUE_DB_PATH!)
+      try{
+        sql.exec("CREATE TRIGGER fail BEFORE UPDATE OF status ON tasks WHEN NEW.status='succeeded' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+      }finally{sql.close()}
+      const {task_id}=await call('start',{harness:'claude',prompt:'token=MOCKSECRET',mode:'text'})
+      const [task]=(await call('status',{task_id,wait_ms:5000})).tasks
+      assert.match(task.warning,/补写/)
+      return
+    }
+    if(mode!=='default'){
+      assert.equal(listed.length,8)
+      const input={harness:'claude',prompt:'slow',cwd}
+      const reject=async(name:string,args:unknown)=>{
+        const response=await request('tools/call',{name:'harness_'+name,arguments:args})
+        assert.equal(response.error.code,-32602)
+      }
+      for(const name of ['run','worktrees']){
+        assert.ok(!listed.some((tool:any)=>tool.name==='harness_'+name))
+        await reject(name,name==='run'?input:{action:'list'})
+      }
+      for(const name of ['start','sessions']){
+        const tool=listed.find((item:any)=>item.name==='harness_'+name)
+        assert.equal(tool.annotations.readOnlyHint,true)
+        assert.equal(tool.annotations.destructiveHint,false)
+      }
+      await reject('start',{...input,mode:'write'})
+      await reject('start',{...input,isolation:'worktree'})
+      await reject('sessions',{action:'reset'})
+      assert.deepEqual((await call('sessions',{action:'list'})).sessions,[])
+      for(const cwdValue of [cwd,undefined]){
+        const {task_id}=await call('start',{...input,cwd:cwdValue})
+        const [task]=(await call('status',{task_id,wait_ms:150000})).tasks
+        assert.equal(task.mode,cwdValue?'read':'text')
+        assert.equal(task.status,'succeeded',task.error)
+      }
+      const {task_id}=await call('start',{...input,prompt:'hang'})
+      assert.equal((await call('cancel',{task_id})).status,'cancelled')
+      for(const name of ['harness_open_monitor','harness_app_snapshot']){
+        const {result}=await request('tools/call',{name,arguments:{task_id}})
+        assert.equal(result.structuredContent.readOnly,true)
+        assert.deepEqual(result.structuredContent.worktrees,[])
+      }
+      return
+    }
     assert.equal(listed.length,10)
     assert.ok(listed.every((tool:any)=>tool.annotations && tool.inputSchema.additionalProperties===false))
     const invalid=await request('tools/call',{name:'harness_status',arguments:{wait_ms:150001}})
@@ -136,6 +187,47 @@ test('stdio real CLI: monitor, seven core tools, pure JSON lines and synchronous
     assert.deepEqual((await request('ping')).result,{})
   }finally{
     server.end()
-    assert.equal((await exit)[0],0)
+    assert.equal((await exit)[0],exitCode)
+    if(mode==='failure') assert.doesNotMatch(readFileSync(join(root,'db.unpersisted-recovery.jsonl'),'utf8'),/MOCKSECRET/)
   }
+})
+
+test('read-only runtime and non-Apps protocol reject writes',async t=>{
+  const {cwd}=setup(t)
+  env(t,'HARNESSCUE_READ_ONLY','true')
+  const r=new Runner()
+  try{
+    const input={harness:'claude' as const,cwd,prompt:'hi'}
+    assert.throws(()=>r.start({...input,mode:'write'}),/只读/)
+    assert.throws(()=>r.start({...input,isolation:'worktree'}),/只读/)
+    assert.throws(()=>r.resetSessions({}),/只读/)
+    for(const action of ['remove','prune'] as const) assert.throws(()=>r.worktrees({action}),/只读/)
+    const handle=createProtocol(r)
+    await handle({jsonrpc:'2.0',method:'initialize',id:1,params:init('2025-03-26')})
+    await handle({jsonrpc:'2.0',method:'notifications/initialized'})
+    const listed=await handle({jsonrpc:'2.0',method:'tools/list',id:2})
+    assert.equal(JSON.parse(JSON.stringify(listed)).result.tools.length,7)
+    assert.doesNotMatch(JSON.stringify(listed),/harness_run|harness_worktrees|harness_app_snapshot/)
+  }finally{await r.close()}
+})
+
+test('status selects one shape and never silently drops requested IDs',async()=>{
+  const r=new Runner(new Storage(':memory:'))
+  const ids=Array.from({length:100},(_,i)=>String(i))
+  const schema=tools.find(t=>t.name==='harness_status')!.inputSchema
+  try{
+    for(const task_id of ids) r.db.save({task_id,mode:'read',effective_mode:'read',cwd:'.',harness:'claude',
+      status:'succeeded',created_at:1,duration_ms:1})
+    for(const args of [{task_id:'0'},{task_ids:ids},{limit:100},{}])
+      assert.ok(valid(schema,{...args,include_activity:true,wait_ms:150000}))
+    for(const args of [{task_id:'0',task_ids:ids},{task_id:'1',limit:2},{task_ids:ids,limit:100},{task_ids:[...ids,'extra']}])
+      assert.ok(!valid(schema,args))
+    assert.deepEqual((await r.waitForTasks({task_ids:ids})).map(t=>t.task_id),ids)
+    assert.deepEqual((await r.waitForTasks({task_id:'2',task_ids:['1','2','missing']})).map(t=>t.task_id),['2','1'])
+    assert.deepEqual(await r.waitForTasks({task_id:'missing'}),[])
+    assert.equal((await r.waitForTasks({task_id:'1',task_ids:ids})).length,100)
+    await assert.rejects(r.waitForTasks({task_ids:[...ids,'extra']}),/100/)
+    await assert.rejects(r.waitForTasks({task_id:'extra',task_ids:ids}),/100/)
+    await assert.rejects(r.waitForTasks({task_ids:['1','missing'],limit:1}),/limit/)
+  }finally{await r.close()}
 })

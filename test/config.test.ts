@@ -41,6 +41,11 @@ test('real CLI prints all snippets, help, machine JSON and errors on invalid tar
   const config=JSON.parse(result.out)
   assert.deepEqual(Object.keys(config).sort(),['antigravity','claude','codex','copilot','dsh'])
   assert.deepEqual(JSON.parse(config.claude.files['.mcp.json']).mcpServers.harnesscue.args,[resolve('src/cli.ts')])
+  const readOnly=run('--print-config','codex','--read-only','--json')
+  assert.equal(readOnly.status,0,readOnly.err)
+  const snippet=JSON.parse(readOnly.out).codex.files['config.toml']
+  assert.deepEqual(structuredClone(toml(snippet).mcp_servers),{harnesscue:{command:process.execPath,args:[resolve('src/cli.ts'),'--read-only']}})
+  assert.match(run('--print-config','codex','--read-only').out,/--read-only/)
   const text=run('--print-config').out
   for(const name of Object.keys(config)) assert.ok(text.includes('## '+name))
   assert.match(run('--help').out,/--print-config/)

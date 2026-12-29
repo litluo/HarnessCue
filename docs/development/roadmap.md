@@ -13,7 +13,7 @@
 ## Phase 0 · 仓库与规范初始化（已完成）
 
 - 初始化独立 Git 仓库（`main` / `dev` 双长期分支）与 Apache-2.0 协议。
-- 建立与 BranchCue 一致的协作入口、开发工作流、文档维护规范及初版产品、架构与路线图文档。
+- 建立仓库协作入口、开发工作流、文档维护规范及初版产品、架构与路线图文档。
 
 ## Phase 1 · `v0.1` 核心 MVP（已完成）
 
@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.1` 稳定性收口）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.2` 稳定性收口）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -41,9 +41,15 @@
 - 评估并实现 Codex 可选常驻 `app-server` 传输模式（`HARNESSCUE_CODEX_TRANSPORT=exec | app-server`），支持内存级无痕多轮复用并保持同等防递归隔离。
 - 新增空闲卡死检测（`idle_timeout_sec`），与总超时 `timeout_sec` 互补。
 
-### `v0.2.0-rc.1` 发布前验证（进行中）
+### `v0.2.0-rc.1` 发布前验证（已完成）
 
 聚焦工作树成果保护、重叠写目录互斥、风险锁人工核实与解除。同步校验全局 Claude 模型目录、状态等待上限和版本来源。
+
+### `v0.2.0-rc.2` 稳定性与只读审阅（进行中）
+
+- `--read-only` 保留异步审阅、状态等待与取消。`--print-config <目标> --read-only` 生成相应配置，协议与执行器共同限制写入。
+- 覆盖跨进程异常退出恢复、终态补写告警及停机应急记录。明确状态查询的 100 项边界。
+- 将 `node scripts/build-ui.ts --check` 纳入发布前检查，防止看板源码与 HTML 产物漂移。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 

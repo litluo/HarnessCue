@@ -9,8 +9,8 @@ const quote=(value:string)=>"'"+(process.platform==='win32'
   ?value.replace(/['\u2018-\u201b]/g,mark=>mark+mark)
   :value.replaceAll("'","'\\''"))+"'"
 
-export function snippets(cli=fileURLToPath(new URL('../cli.ts',import.meta.url)),node=process.execPath):Record<HarnessId,Snippet>{
-  const server={command:node,args:[cli]}
+export function snippets(cli=fileURLToPath(new URL('../cli.ts',import.meta.url)),node=process.execPath,readOnly=false):Record<HarnessId,Snippet>{
+  const server={command:node,args:readOnly?[cli,'--read-only']:[cli]}
   const servers=json({mcpServers:{harnesscue:server}})
   return {
     antigravity:{
@@ -23,12 +23,12 @@ export function snippets(cli=fileURLToPath(new URL('../cli.ts',import.meta.url))
     },
     codex:{
       instructions:'合并到 CODEX_HOME 下的 config.toml（默认 ~/.codex/config.toml）。',
-      files:{'config.toml':'[mcp_servers.harnesscue]\ncommand = '+JSON.stringify(node)+'\nargs = '+JSON.stringify([cli])}
+      files:{'config.toml':'[mcp_servers.harnesscue]\ncommand = '+JSON.stringify(node)+'\nargs = '+JSON.stringify(server.args)}
     },
     claude:{
       instructions:'可选项目根目录 .mcp.json，或执行用户级注册命令，二选一。命令适用于 '+(process.platform==='win32'?'PowerShell':'POSIX shell')+'。',
       files:{'.mcp.json':servers},
-      command:'claude mcp add --transport stdio --scope user harnesscue -- '+quote(node)+' '+quote(cli)
+      command:'claude mcp add --transport stdio --scope user harnesscue -- '+[node,...server.args].map(quote).join(' ')
     },
     dsh:{
       instructions:'确认目标 profile 已提供 @deepseek-ai/dsh-mcp-client，再合并到该 profile 的 cordis.patch.yml。',
@@ -43,11 +43,11 @@ export function snippets(cli=fileURLToPath(new URL('../cli.ts',import.meta.url))
 }
 
 export function printConfig(args:string[]){
-  const config=snippets()
-  const positional=args.filter(arg=>arg!=='--json')
+  const config=snippets(undefined,undefined,args.includes('--read-only'))
+  const positional=args.filter(arg=>arg!=='--json' && arg!=='--read-only')
   const target=positional[0]??'all'
-  if(positional.length>1 || args.length-positional.length>1 || (target!=='all' && !Object.hasOwn(config,target)))
-    throw new Error('用法：--print-config [antigravity|codex|claude|dsh|copilot|all] [--json]')
+  if(positional.length>1 || new Set(args).size!==args.length || (target!=='all' && !Object.hasOwn(config,target)))
+    throw new Error('用法：--print-config [antigravity|codex|claude|dsh|copilot|all] [--read-only] [--json]')
   const entries=Object.entries(config).filter(([id])=>target==='all'||id===target)
   if(args.includes('--json')) return json(Object.fromEntries(entries))
   return entries.map(([id,s])=>['## '+id,s.instructions,...Object.entries(s.files).map(([file,text])=>file+'\n'+text),

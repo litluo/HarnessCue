@@ -67,6 +67,12 @@ function tool(name:keyof Inputs,description:string,inputSchema:Schema,readOnlyHi
     idempotentHint:name==='harness_list'||name==='harness_status'||name==='harness_cancel',openWorldHint}}
 }
 
+const wait={wait_ms:integer(0,maxWaitMs),include_activity:boolean}
+const task_ids:Schema={type:'array',items:task_id,minItems:1,maxItems:100}
+const limit=integer(1,100)
+const status=object({...wait,task_id,task_ids,limit})
+status.anyOf=[object({...wait,task_id},'task_id'),object({...wait,task_ids},'task_ids'),object({...wait,limit})]
+
 export const tools=[
   {...tool('harness_open_monitor','打开 HarnessCue 实时任务、模型与会话看板。',object({tab:choice('tasks','harnesses','sessions'),task_id}),true),
     _meta:{ui:{resourceUri:monitorUri},'com.google.antigravity/ui':{entrypoints:[
@@ -79,9 +85,7 @@ export const tools=[
   tool('harness_worktrees','列出托管工作树，按 ID 移除或批量清理已结束的工作树。prune 需 repo_root 或 all_repos:true。可用 dry_run 预览，仅在人工确认丢弃成果后传 force:true。',managed),
   tool('harness_run','同步写入。默认 inplace，可选 worktree 基于 HEAD 隔离，不支持 session_key。',writeSchema(false),false,true),
   tool('harness_start','异步委派并返回 task_id。默认 write，写入必须传 cwd。worktree 仅限写入且不支持 session_key。',writeSchema(true),false,true),
-  tool('harness_status','查询任务。wait_ms 等待任意指定任务完成，最多 150 秒。响应限制 512 KiB，截断时返回 truncated。',object({
-    task_id,task_ids:{type:'array',items:task_id,minItems:1,maxItems:100},wait_ms:integer(0,maxWaitMs),
-    include_activity:boolean,limit:integer(1,100)}),true),
+  tool('harness_status','按 task_id 或 task_ids（最多 100 项）查询任务，未传 ID 时可用 limit 列表查询。wait_ms 最多等待 150 秒，任一任务结束即返回。响应限制 512 KiB。',status,true),
   tool('harness_cancel','取消排队任务或停止运行中的进程树。',object({task_id},'task_id')),
   tool('harness_sessions','按条件列出或重置会话绑定。无筛选条件时 reset 清除所有绑定。',
     object({action:choice('list','reset'),session_key,harness,cwd},'action'))
@@ -92,3 +96,15 @@ export const textTools=tools.filter(t=>t.name!=='harness_app_snapshot').map(tool
   const {name,inputSchema,annotations}=tool
   return {name,inputSchema,annotations,description:'查看实时任务、就绪 Harness 与会话数量摘要。'}
 })
+
+export function availableTools(apps:boolean,readOnly:boolean){
+  const visible=apps?tools:textTools
+  if(!readOnly) return visible
+  return visible.filter(t=>t.name!=='harness_run' && t.name!=='harness_worktrees').map(t=>{
+    if(t.name==='harness_start') return tool(t.name,'异步只读委派。有 cwd 默认 read，否则 text。返回 task_id。',
+      object(read,'harness','prompt'),true,true)
+    if(t.name==='harness_sessions') return tool(t.name,'按条件列出会话绑定。',
+      object({action:choice('list'),session_key,harness,cwd},'action'),true)
+    return t
+  })
+}
