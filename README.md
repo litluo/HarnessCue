@@ -2,12 +2,14 @@
 
 **让不同的 AI 编程助手，在同一个对话中协作。**
 
-[![v0.2.0-rc.7](https://img.shields.io/badge/version-v0.2.0--rc.7-2563eb)](CHANGELOG.md)
+HarnessCue 是一个轻量、开源的本地 MCP 服务，让你在常用的 AI 编程客户端中，直接向其他已登录或配置好的编程助手委派任务，并统一查看进度和结果。
+
+[![v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563eb)](CHANGELOG.md)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-43853d)](https://nodejs.org/)
 [![CI](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml/badge.svg)](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml)
 
-- **复用已有订阅**，通过本机登录的 CLI 或桌面内置入口调用模型。
+- **复用已有订阅与模型配置**，直接调用本机已登录或配置好的 CLI 与桌面内置入口，无需向 HarnessCue 额外提供 API 密钥。
 - **异步多 Agent 协作**，并行派发任务，随时查询进度、获取结果或取消。
 - **可选 Git Worktree 隔离**，让多个助手分别实现方案，再由你比较和合入。
 - **内置 MCP Apps 实时看板**，查看活动流、模型、会话和工作树成果。
@@ -17,13 +19,13 @@
 
 ## 实机运行效果
 
+![Codex Desktop 中并行委派 Claude Code 与 DeepSeek Harness，右侧 MCP Apps 看板实时显示运行状态与思考流](docs/assets/codex-monitor.jpg)
+
+*在 Codex Desktop（只读服务模式）中并行委派 Claude Code 与 DeepSeek Harness 审阅代码，右侧实时看板同步展示两路运行进度与思考流。*
+
 ![Antigravity 对话中并行调度 Codex，右侧显示实时任务和活动流](docs/assets/antigravity-monitor.jpg)
 
 *在 Antigravity 中用 HarnessCue 调度 Codex 并行开发本项目，右侧看板实时显示任务进度和活动流。*
-
-![Codex Desktop 的 MCP Apps 侧边看板，展示跨助手委派](docs/assets/codex-monitor.jpg)
-
-*在 Codex Desktop 中向 Claude Code 和 DeepSeek Harness 委派任务，直接在侧栏查看进度。*
 
 ## 使用示例
 
@@ -34,7 +36,9 @@
 
 ## 快速安装与首次验证
 
-准备 Git、Node.js 24.22.1+、pnpm 11，以及至少一个已登录的目标助手。
+准备 Git、Node.js 24.22.1+、pnpm 11，以及至少一个已登录或配置好的目标助手。
+
+只需在当前对话所在的宿主客户端注册 HarnessCue；被委派的助手只需在本机安装并完成登录或模型配置，无需逐个安装 HarnessCue。
 
 ### 让 AI 自动安装（推荐）
 
@@ -65,6 +69,8 @@ git clone https://github.com/litluo/HarnessCue.git && cd HarnessCue
 pnpm install --frozen-lockfile --prod
 node src/cli.ts --doctor && node src/cli.ts --print-config codex
 ```
+
+如需固定到 `v0.2.0` 发布标签，可将第一行替换为 `git clone --branch v0.2.0 --depth 1 https://github.com/litluo/HarnessCue.git && cd HarnessCue`。
 
 `--print-config` 仅输出模板，不会修改客户端配置。按下方指南合并配置，重载 MCP 或新建会话。仓库已包含预构建看板 HTML，无需安装开发依赖或手动构建。移动目录或更换 Node 路径后，请重新生成并更新配置。
 
@@ -119,7 +125,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 | 变量 | 用途 |
 | --- | --- |
 | `HARNESSCUE_READ_ONLY` | 设为 `1` 启用只读服务 |
-| `HARNESSCUE_PERSIST_SESSIONS` | 默认 `auto`，有 `session_key` 请求保存原生会话，无键请求无痕。另可选 `always` 或 `never` |
+| `HARNESSCUE_PERSIST_SESSIONS` | 默认 `auto`，有 `session_key` 请求保存原生会话，无键请求无痕（实际无痕支持情况取决于目标 CLI）。另可选 `always` 或 `never` |
 | `HARNESSCUE_ENTRY_<ID>` | 指定目标可执行文件绝对路径 |
 | `HARNESSCUE_CODEX_TRANSPORT` | 默认 `exec`，实验性 `app-server` 强制使用无痕线程 |
 | `HARNESSCUE_IDLE_TIMEOUT_SEC` | 空闲超时秒数，默认关闭 |

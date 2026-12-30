@@ -2,6 +2,18 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.0（2026-12-30）
+
+`v0.2.0` 正式版汇总 `rc.1` 至 `rc.7` 的全部演进，完成多 Harness 异步协作、内置 MCP Apps 看板、可选 Git Worktree 隔离、只读异步审阅模式与三平台 CI 收口：
+
+- **内置 MCP Apps 实时监控看板**：新增 `harness_open_monitor` 与 App 私有工具 `harness_app_snapshot`，无独立端口即可在支持 MCP Apps 的宿主中查看活动流、思考过程、Token 用量、本机入口自定义排序与 Worktree 成果，并具备启动 HTML 锁定与前后端版本错配定向提示。
+- **可选非侵入式 Git Worktree 隔离与只读异步模式**：支持 `isolation: "worktree"`、`harness_worktrees` 预检/二次确认清理与跨宿主重叠写目录保护；新增 `--read-only` / `HARNESSCUE_READ_ONLY=1` 服务端只读异步模式。
+- **多 Harness 适配与用量增强**：支持 Codex 快速模式（`fast`）与可选常驻 `app-server` 无痕池化、Windows 新版 DSH Desktop 0.14.x（Electron ASAR）原生直启与数据目录路由、可选按需可见的 USTC 词元工坊（`tokenworks`，含 Windows / macOS 自动发现）、`HARNESSCUE_PERSIST_SESSIONS` 会话落盘策略，以及 DSH / USTC 词元工坊多步用量安全汇总与源码行号防误脱敏。
+- **接入诊断与跨平台 CI**：提供五种客户端的 `--print-config` 模板、`--doctor --client <宿主>` 自检与 Linux / macOS / Windows 三平台自动化 CI；完善首页实机截图、自然语言示例、首次验证及升级卸载指引。
+- **自 `0.2.0-rc.2` 及更早版本升级的迁移提醒**：
+  - 完整服务的 `harness_start` 不再默认执行写入，异步写任务必须显式传入 `mode: "write"` 和 `cwd`。
+  - 显式传入 `mode: "read"` 时不再默认静默降级为纯文本，缺少目录只读能力的入口需显式设置 `allow_fallback: true`。
+
 ## 0.2.0-rc.7（2026-12-30）
 
 - Windows 支持自动发现和直接启动 DSH Desktop 0.14.x 内嵌的 ASAR CLI，按入口选择桌面数据目录，兼容独立 CLI、旧版桌面端和显式 `DSH_HOME`。

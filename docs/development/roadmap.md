@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.7` 桌面端兼容与发布准备）
+## Phase 2 · `v0.2` 日常体验与可观测性（已完成，`v0.2.0` 正式发布）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -76,10 +76,14 @@
 
 - 修复 macOS 的 USTC 词元工坊入口探测、源码行号误脱敏和长回复预览截断，完善多步用量统计及看板升级提示。
 
-### `v0.2.0-rc.7` 桌面端兼容与发布准备（进行中）
+### `v0.2.0-rc.7` 桌面端兼容与发布准备（已完成）
 
 - 支持 Windows DSH Desktop 0.14.x 的 ASAR 内置 CLI，按入口选择独立数据目录，保留旧版桌面端和 CLI 支持。
 - 调整 Windows CI 的 PowerShell 冷启动超时，完善首页实机示例、首次验证和升级卸载流程。
+
+### `v0.2.0` 正式版发布（已完成）
+
+- 替换 Codex Desktop 并行跨助手审阅实机主图，补齐首页本地 MCP 技术定位、宿主注册范围说明与无痕支持边界，完成 `0.2.0` 版本与预构建看板统一收口。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 

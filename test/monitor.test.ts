@@ -845,7 +845,21 @@ test('built monitor keeps version guidance through refresh and errors and clears
   refresh.onclick()
   await settled()
   assert.equal(notice.textContent, error)
-  for (const version of ['0.2.0-rc.10', '0.2.0', '0.10.0-rc.1']) {
+  const [major, minor, patch] = appVersion.split('-')[0].split('.').map(Number)
+  if (!appVersion.includes('-')) {
+    for (const version of [`${major}.${minor}.${patch}-rc.10`, `${major}.${minor}.${patch}-rc.1`]) {
+      response = snapshot(version)
+      refresh.onclick()
+      await settled()
+      assert.match(notice.textContent, /后台服务较旧，请在宿主中重载 MCP 服务或重启客户端/)
+      assert.doesNotMatch(notice.textContent, /关闭并重新打开看板/)
+    }
+  }
+  for (const version of [
+    `${major}.${minor}.${patch + 1}-rc.1`,
+    `${major}.${minor}.${patch + 1}`,
+    `${major}.${minor + 8}.0-rc.1`
+  ]) {
     response = snapshot(version)
     refresh.onclick()
     await settled()
