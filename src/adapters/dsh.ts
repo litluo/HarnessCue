@@ -137,6 +137,7 @@ export const dsh: HarnessAdapter = {
   name: harnessNames[id],
   parseVersion,
   capabilities: {
+    supportsFast: false,
     supportsEffort: true,
     supportsEphemeral: true,
     supportsWrite: true,
@@ -305,7 +306,14 @@ export const dsh: HarnessAdapter = {
       [/\bsession "(?<id>[^"\r\n]+)" (?:does not exist|was recorded in)\b/gi]
     )
   },
-  parseStreamLine(line, stream, maskText) {
+  parseStreamLine: createDshStreamParser(harnessNames[id]),
+  parseReply: parseReply((stdout) => completedReply('dsh', stdout))
+}
+
+export function createDshStreamParser(
+  label: string
+): NonNullable<HarnessAdapter['parseStreamLine']> {
+  return (line, stream, maskText) => {
     if (stream === 'stderr') return textActivity(line, stream)
     const event = activityObject(line)
     if (
@@ -318,7 +326,7 @@ export const dsh: HarnessAdapter = {
     switch (event.type) {
       case 'status':
         if (event.phase === 'turn_start')
-          return [{ kind: 'phase', label: 'DeepSeek Harness 开始处理', status: 'running' }]
+          return [{ kind: 'phase', label: label + ' 开始处理', status: 'running' }]
         if (event.phase === 'step_end')
           return [{ kind: 'phase', label: '步骤完成', status: 'completed' }]
         if (event.phase === 'step_start')
@@ -342,13 +350,12 @@ export const dsh: HarnessAdapter = {
         return toolOutcome(event.status === 'error' || event.status === 'failed')
       case 'final':
         return record(event.reason).kind !== 'completed'
-          ? [{ kind: 'phase', label: 'DeepSeek Harness 调用失败', status: 'failed' }]
+          ? [{ kind: 'phase', label: label + ' 调用失败', status: 'failed' }]
           : []
       default:
         return []
     }
-  },
-  parseReply: parseReply((stdout) => completedReply('dsh', stdout))
+  }
 }
 
 type Preparation = Parameters<NonNullable<HarnessAdapter['prepareCall']>>[0]

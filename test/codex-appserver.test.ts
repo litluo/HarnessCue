@@ -1,3 +1,5 @@
+import { codex } from '../src/adapters/codex.ts'
+import { execute } from '../src/runner/execute.ts'
 import { CodexServer } from '../src/adapters/codex-appserver.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,6 +16,7 @@ import { env, fixture, remove } from './worktree-fixture.ts'
 import { deadProcess } from '../src/storage/owner.ts'
 
 type Row = {
+  serviceTier?: string
   event: string
   pid: number
   offline: boolean
@@ -741,5 +744,155 @@ test('late warning persists to a completed task and Worktree under the original 
   } finally {
     await r.close()
     await peer.close()
+  }
+})
+
+function assertFastFlags(flags: string[], fast?: boolean) {
+  const overrides = flags.filter((arg) => /^(features\.fast_mode|service_tier)=/.test(arg))
+  assert.deepEqual(
+    overrides,
+    fast === undefined
+      ? []
+      : fast
+        ? ['features.fast_mode=true', 'service_tier=fast']
+        : ['features.fast_mode=false', 'service_tier=default']
+  )
+  for (const flag of overrides) assert.equal(flags[flags.indexOf(flag) - 1], '-c')
+}
+test('Codex fast overrides apply to text, read and write calls', () => {
+  for (const build of [codex.buildTextCall, codex.buildWorkspaceReadCall, codex.buildWriteCall])
+    for (const fast of [undefined, false, true])
+      assertFastFlags(build({ model: null, effort: null, ephemeral: true, fast }).flags, fast)
+})
+for (const transport of ['exec', 'app-server']) {
+  test(
+    'Codex fast tri-state isolates native sessions and startup flags: ' + transport,
+    async (t) => {
+      const { root, cwd } = setup(t)
+      const { servers, events, config } = configure(t, root)
+      process.env.HARNESSCUE_CODEX_TRANSPORT = transport
+      writeFileSync(config, 'service_tier="priority"\n[features]\nfast_mode=true\n')
+      const r = new Runner()
+      try {
+        for (const fast of [undefined, true, false, undefined]) {
+          for (const resumed of [false, true]) {
+            const before = events().length
+            const task = await r.start({ ...base, cwd, fast }).done
+            assert.equal(task.status, 'succeeded', task.error)
+            assert.equal(task.resumed, resumed)
+            assert.equal(r.db.task(task.task_id)?.fast, fast)
+            assert.equal(r.db.sessions()[0].fast, fast)
+            const configs = events()
+              .slice(before)
+              .filter((row) => row.event === 'config/read')
+            assert.ok(configs.length > 0)
+            for (const row of configs)
+              assert.equal(
+                row.serviceTier,
+                fast === undefined ? 'priority' : fast ? 'fast' : 'default'
+              )
+            const spawned = events()
+              .slice(before)
+              .filter((row) => row.event === 'spawn')
+            assert.ok(spawned.some((row) => row.offline))
+            for (const row of spawned) assertFastFlags(row.flags, fast)
+            if (transport === 'exec') {
+              const flags = JSON.parse(task.reply!)
+              assertFastFlags(flags, fast)
+              assert.equal(flags.includes('resume'), resumed)
+            }
+          }
+        }
+        if (transport === 'app-server') {
+          const live = servers()
+          assert.equal(live.length, 3)
+          assert.equal(new Set(live.map((row) => row.pid)).size, 3)
+          assert.equal(events().filter((row) => row.event === 'thread/start').length, 4)
+        }
+      } finally {
+        await r.close()
+      }
+    }
+  )
+}
+test('unsupported fast selections fail before admission', async (t) => {
+  const { cwd } = setup(t)
+  const r = new Runner()
+  try {
+    for (const harness of ['claude', 'dsh', 'antigravity', 'copilot', 'tokenworks'] as const)
+      for (const fast of [true, false])
+        assert.throws(() => r.start({ harness, fast, cwd, prompt: 'check' }), /不支持显式 fast/)
+    assert.deepEqual(r.db.tasks(), [])
+  } finally {
+    await r.close()
+  }
+})
+
+test('explicit standard tier rejects config and thread conflicts before sending prompts', async (t) => {
+  const { root, cwd } = setup(t)
+  const { events } = configure(t, root)
+  const r = new Runner()
+  try {
+    for (const [key, tier] of [
+      ['configTier', 'priority'],
+      ['configTier', 'fast'],
+      ['resultTier', 'priority'],
+      ['threadTier', 'fast']
+    ]) {
+      writeFileSync(join(root, 'thread.json'), JSON.stringify({ [key]: tier }))
+      const before = events().length
+      const task = await r.start({ ...base, cwd, fast: false }).done
+      assert.equal(task.status, 'failed')
+      assert.match(task.error!, /fast: false.*阻止提交提示词/)
+      const calls = events().slice(before)
+      assert.equal(
+        calls.some((e) => e.event === 'thread/start'),
+        key !== 'configTier'
+      )
+      assert.ok(!calls.some((e) => e.event === 'turn/start'))
+    }
+    process.env.HARNESSCUE_CODEX_TRANSPORT = 'exec'
+    writeFileSync(join(root, 'thread.json'), JSON.stringify({ configTier: 'priority' }))
+    const task = await r.start({ ...base, cwd, fast: false }).done
+    assert.match(task.error!, /service_tier=priority/)
+    assert.ok(!existsSync(join(root, 'invocations')))
+    assert.deepEqual(r.db.sessions(), [])
+  } finally {
+    await r.close()
+  }
+})
+test('invalid fast values cannot bypass admission or direct execution', async (t) => {
+  const { root, cwd } = setup(t)
+  configure(t, root)
+  const runner = new Runner()
+  try {
+    const [catalog] = await runner.list({ harness: 'codex' })
+    for (const value of ['false', 0, null, {}]) {
+      const input = { ...base, cwd, fast: value as boolean }
+      assert.throws(() => runner.start(input), /fast 必须为布尔值/)
+      await assert.rejects(
+        execute(
+          {
+            ...base,
+            cwd,
+            task_id: 'test',
+            effective_mode: 'read',
+            status: 'running',
+            created_at: 1,
+            duration_ms: 0
+          },
+          input,
+          catalog,
+          {},
+          runner.shutdownSignal,
+          () => {}
+        ),
+        /fast 必须为布尔值/
+      )
+    }
+    assert.deepEqual(runner.db.tasks(), [])
+    assert.deepEqual(runner.db.sessions(), [])
+  } finally {
+    await runner.close()
   }
 })

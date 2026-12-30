@@ -10,6 +10,14 @@ const log = (event, extra = {}) =>
     join(root, 'rpc.log'),
     JSON.stringify({ event, pid: process.pid, offline, ...extra }) + '\n'
   )
+const tierOverride = flags.find((arg) => arg.startsWith('service_tier='))?.split('=')[1]
+function serviceTier() {
+  if (tierOverride) return tierOverride
+  const config = join(root, 'codex', 'config.toml')
+  if (existsSync(config))
+    return /^service_tier\s*=\s*"([^"]+)"/m.exec(readFileSync(config, 'utf8'))?.[1]
+}
+const configuredTier = serviceTier()
 const send = (message) => console.log(JSON.stringify(message))
 const respond = (id, result) => send({ id, result })
 let threads = 0,
@@ -38,7 +46,8 @@ function handle(line) {
     log('denied', { id })
     return
   }
-  log(method, { params })
+  const tier = method === 'config/read' ? (settings().configTier ?? configuredTier) : configuredTier
+  log(method, { params, serviceTier: method === 'config/read' ? tier : undefined })
   if (method === 'initialize') return respond(id, { userAgent: 'fixture' })
   if (method === 'initialized') return
   if (method === 'config/read') {
@@ -46,6 +55,7 @@ function handle(line) {
       existsSync(join(root, 'refuse')) || !flags.includes('mcp_servers.discovered.enabled=false')
     respond(id, {
       config: {
+        service_tier: tier,
         mcp_servers: { discovered: { command: 'never', enabled } },
         model: settings().noConfig ? undefined : 'alpha'
       },
@@ -69,6 +79,7 @@ function handle(line) {
       const threadId = 'thread-' + process.pid + '-' + ++threads
       const thread = {
         id: threadId,
+        serviceTier: opts.threadTier,
         sessionId: threadId,
         forkedFromId: null,
         parentThreadId: null,
@@ -101,7 +112,7 @@ function handle(line) {
         thread,
         model,
         modelProvider: 'openai',
-        serviceTier: null,
+        serviceTier: opts.resultTier ?? tier ?? null,
         disabledPluginIds: [],
         instructionSources: [],
         cwd: params.cwd,

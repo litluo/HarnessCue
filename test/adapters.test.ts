@@ -46,6 +46,20 @@ const samples = {
 
 for (const a of harnessAdapters)
   test(a.id + ' isolation, events and session contract', () => {
+    assert.equal(a.capabilities.supportsFast, a.id === 'codex')
+    if (a.id === 'tokenworks' || a.id === 'dsh') {
+      const label = a.id === 'tokenworks' ? 'USTC 词元工坊' : 'DeepSeek Harness'
+      for (const [type, phase, suffix] of [
+        ['status', 'turn_start', '开始处理'],
+        ['final', 'error', '调用失败']
+      ]) {
+        assert.equal(
+          a.parseStreamLine!(JSON.stringify({ type, phase, reason: { kind: phase } }), 'stdout')[0]
+            .label,
+          label + ' ' + suffix
+        )
+      }
+    }
     const text = a.buildTextCall(opts),
       read = a.buildWorkspaceReadCall(opts)
     const write = a.capabilities.supportsWrite ? a.buildWriteCall(opts) : undefined

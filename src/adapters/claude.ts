@@ -140,6 +140,7 @@ export const claude: HarnessAdapter = {
     /^Claude Code\s+v?(\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)$/i
   ]),
   capabilities: {
+    supportsFast: false,
     supportsEffort: true,
     supportsEphemeral: true,
     supportsWrite: true,

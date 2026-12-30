@@ -629,7 +629,8 @@ test('built read-only monitor labels CLI capabilities and hides cleanup and rese
     r.db.worktrees.register('task', tree)
     r.db.save({
       task_id: 'task',
-      harness: 'claude',
+      fast: true,
+      harness: 'codex',
       cwd: 'repo',
       mode: 'write',
       effective_mode: 'write',

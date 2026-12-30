@@ -37,6 +37,7 @@ type Slot = {
   retiring?: Promise<string | undefined>
 }
 type Scope = {
+  fast?: boolean
   path: string
   env: NodeJS.ProcessEnv
   workspace: string
@@ -125,7 +126,7 @@ export class CodexPool {
   async acquire(options: Scope) {
     const { path, mode, workspace, signal, env, previous } = options
     const image = fileIdentity(path)
-    const scope = digest([image, workspace, mode, environment(env)])
+    const scope = digest([image, workspace, mode, options.fast, environment(env)])
     const slot = await this.reserve(scope, signal, previous)
     try {
       slot.dir ??= await scratch(options.protectedRoots)
@@ -147,6 +148,7 @@ export class CodexPool {
           image,
           directory,
           mode,
+          options.fast,
           policy.flags,
           policy.fingerprint,
           environment(childEnv)

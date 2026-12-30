@@ -51,7 +51,7 @@ MCP Schema 将异步写入限定为显式 `mode: "write"` 和 `cwd`。Runner 统
 
 适配器通过 `optional` 声明按需可见。全量探测与 Runner 汇总共用可见性判断，保留单入口缓存和显式查询结果。MCP 工具目标枚举来自 `harnessNames`，客户端模板单独使用 `ClientId`。
 
-词元工坊复用 DSH 的入口验证、工作区环境检查、隔离补丁、事件解析和会话协议。离线目录探针使用临时 `DSH_HOME` 与 `tw` profile。执行时只复制指定认证和配置缓存，禁用桌面外联插件，保留配置引导所需的桌面服务。`stdinReady` 在匹配 stdout 完整行或达到兜底时间后仅发送一次输入，取消或提前退出时清除定时器。
+USTC 词元工坊复用 DSH 的入口验证、工作区环境检查、隔离补丁、事件解析和会话协议。离线目录探针使用临时 `DSH_HOME` 与 `tw` profile。执行时只复制指定认证和配置缓存，禁用桌面外联插件，保留配置引导所需的桌面服务。`stdinReady` 在匹配 stdout 完整行或达到兜底时间后仅发送一次输入，取消或提前退出时清除定时器。
 
 ### 2. 双层防递归隔离
 
@@ -87,7 +87,9 @@ MCP Schema 将异步写入限定为显式 `mode: "write"` 和 `cwd`。Runner 统
 
 Runner 为每个任务维护总计时器与空闲计时器。总计时从出队开始，空闲计时只覆盖模型调用。普通 CLI 在启动及每次收到 stdout 或 stderr 字节时续时，与活动解析和输出换行无关。常驻传输在调用启动时计时，按当前线程和 turn 的通知续时，不使用其他 turn 的事件或后台日志续时。取消、服务关闭、总超时和空闲超时竞争同一停止原因，首个触发者清除两个计时器并中止调用。超时记录为 `failed` 并给出不同的诊断。
 
-### 6. Codex 常驻传输
+### 6. Codex 快速模式与常驻传输
+
+Runner 在准入及执行时检查 `supportsFast`。Codex 的 `exec`、`exec resume`、离线探针和常驻服务共用 `fastFlags`。开启时传入 `-c features.fast_mode=true -c service_tier=fast`，关闭时传入 `-c features.fast_mode=false -c service_tier=default`，省略时不覆盖这两项。显式关闭时，若离线配置或线程启动响应仍报告 `fast` 或 `priority`，则在提交提示词前拒绝调用。请求值进入任务和会话快照、配置指纹、进程池签名与线程复用条件。旧记录中缺失的字段按省略处理。
 
 `HARNESSCUE_CODEX_TRANSPORT` 默认使用 `exec`，仅 Codex 可选实验性 `app-server`。协议见 [Codex App Server](https://developers.openai.com/codex/app-server/)。每个 Runner 管理自己的进程池，生命周期随宿主结束。
 

@@ -34,6 +34,7 @@ export const copilot: HarnessAdapter = {
     /^v?(\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)\s*\((?:GitHub\s+)?Copilot(?:\s+CLI)?\)$/i
   ]),
   capabilities: {
+    supportsFast: false,
     supportsEffort: true,
     supportsEphemeral: false,
     supportsWrite: false,

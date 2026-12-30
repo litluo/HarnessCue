@@ -26,6 +26,7 @@ export function displaySession(row: Session) {
     cwd,
     harness: row.harness,
     mode: row.mode,
+    fast: row.fast,
     updated_at: row.updated_at,
     model: row.model && redact(row.model),
     effort: row.effort && redact(row.effort),

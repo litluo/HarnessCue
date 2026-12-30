@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.4` 按需发现与衍生 Harness 适配）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.5` 快速模式与文档完善）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -58,16 +58,22 @@
 - 首次接入与看板诊断：细化 MCP Apps 能力协商降级说明、`harness_app_snapshot` 白名单拒绝对话提示、看板连接/版本/刷新状态条、完整 `--print-config` 模板与生效步骤、新增 `--doctor --client <目标>` 客户端注册诊断及 Windows 沙箱归因提示。
 - 新增 Windows / Ubuntu / macOS 三端 GitHub Actions CI（`pnpm check` + `pnpm test`），三平台已验证全绿。
 
-### `v0.2.0-rc.4` 按需可见 Harness、词元工坊与接入体验（进行中）
+### `v0.2.0-rc.4` 按需可见 Harness、USTC 词元工坊与接入体验（已完成）
 
 - 增加 `HARNESSCUE_PERSIST_SESSIONS` 全局原生会话落盘策略，支持单次覆盖并保持常驻线程无痕。
 - 看板展示会话策略，允许调整本机入口顺序、持久化偏好和恢复默认顺序。
 - 精简[项目首页](../../README.md)的安装流程，按宿主拆分[客户端配置指南](../guide/clients.md)。
 
 - 引入通用的按需可见（`optional`）Harness 机制：默认隐藏未安装的可选衍生 Harness，仅在探测到本机安装或显式配置入口时出现在 `harness_list`、看板与 `--doctor` 中。
-- 复用 DSH 适配器底层能力，新增可选的词元工坊（`tokenworks`）适配器：隔离数据目录与配置覆盖、异步就绪等待防 `NOT_READY` 竞态、离线目录解析模型与思考强度，完整支持 `text` / `read` / `write` / `worktree` / 会话复用。
+- 复用 DSH 适配器底层能力，新增可选的 USTC 词元工坊（`tokenworks`）适配器：隔离数据目录与配置覆盖、异步就绪等待防 `NOT_READY` 竞态、离线目录解析模型与思考强度，完整支持 `text` / `read` / `write` / `worktree` / 会话复用。
+
+### `v0.2.0-rc.5` 快速模式与文档完善（进行中）
+
+- 为委派工具增加 `fast`，首期适配 Codex，在进程与会话复用时区分开启、关闭和省略。
+- 补充入口扫描范围和官方链接，统一 USTC 词元工坊展示名。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 
+- 评估 Qoder、OpenCode、Kimi CLI、Trae、Gemini CLI 等入口的适配，以及历史任务清理、调用统计与真实 CLI 版本兼容矩阵。
 - 按实际使用反馈决定是否增加可选 `Streamable HTTP` 传输。
 - 完善跨平台（Windows / macOS / Linux）验证与 `npx` / npm 包发布流程。

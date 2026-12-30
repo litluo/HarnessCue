@@ -1,3 +1,4 @@
+import { checkServiceTier } from './codex-config.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
@@ -10,6 +11,7 @@ import { CodexEvents, isTurnProgress } from './codex-events.ts'
 import type { ActivityInput } from './redaction.ts'
 
 export type AppTurn = {
+  fast?: boolean
   prompt: string
   model: string | null
   effort: string | null
@@ -70,6 +72,7 @@ export class CodexServer {
       thread: string
       version: number
       inputModel: string | null
+      inputFast?: boolean
       inputEffort: string | null
     }
   >()
@@ -228,6 +231,7 @@ export class CodexServer {
       this.startThread(op)
     } else if (op.phase === 'thread/start') {
       const thread = record(result.thread)
+      checkServiceTier(op.input.fast, result.serviceTier, thread.serviceTier)
       if (!isNativeSessionId(thread.id) || thread.ephemeral !== true || result.ephemeral === false)
         throw new DomainError('Codex 未确认无痕线程，已阻止提交提示词。')
       op.identity = {
@@ -262,6 +266,7 @@ export class CodexServer {
       binding.model !== null &&
       binding.version + 1 === version &&
       binding.inputModel === model &&
+      binding.inputFast === op.input.fast &&
       binding.inputEffort === op.input.effort
     ) {
       op.identity = { model: binding.model, effort: binding.effort }
@@ -347,6 +352,7 @@ export class CodexServer {
           version: op.input.version!,
           ...op.identity,
           inputModel: op.input.model,
+          inputFast: op.input.fast,
           inputEffort: op.input.effort
         })
       this.op = undefined

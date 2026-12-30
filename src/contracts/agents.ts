@@ -3,7 +3,7 @@ export const harnessNames = {
   claude: 'Claude Code',
   copilot: 'GitHub Copilot CLI',
   dsh: 'DeepSeek Harness',
-  tokenworks: '词元工坊（TokenWorks）',
+  tokenworks: 'USTC 词元工坊',
   antigravity: 'Antigravity'
 } as const
 export type HarnessId = keyof typeof harnessNames
@@ -41,6 +41,7 @@ export interface HarnessCandidate {
   note?: string | null
 }
 export interface HarnessCapabilities {
+  supportsFast?: boolean
   supportsEffort: boolean
   supportsEphemeral: boolean
   supportsWrite: boolean

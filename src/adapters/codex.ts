@@ -33,6 +33,8 @@ import {
 import { codexPlatformPolicy } from './codex-platform-policy.ts'
 
 import {
+  checkServiceTier,
+  fastFlags,
   logFlag,
   rejectedConfig,
   type ConfigFingerprints,
@@ -114,7 +116,7 @@ function isolationFlags(sandbox: string, tools: string[]) {
   ]
 }
 function invocationFlags(
-  { ephemeral, model, effort }: CallOptions,
+  { ephemeral, model, effort, fast }: CallOptions,
   sandbox: string,
   tools: string[]
 ) {
@@ -126,6 +128,7 @@ function invocationFlags(
     sandbox,
     '--json',
     ...isolationFlags(sandbox, tools),
+    ...fastFlags(fast),
     ...args(model, effort),
     '-'
   ]
@@ -162,6 +165,7 @@ export const codex: HarnessAdapter = {
   id,
   name: harnessNames[id],
   capabilities: {
+    supportsFast: true,
     supportsEffort: true,
     supportsEphemeral: true,
     supportsWrite: true,
@@ -432,7 +436,18 @@ export const codex: HarnessAdapter = {
       recheck = async () => {
         await verifyConfigs()
       }
-      const first = await enabledMcpServers(probe, cwd, home, overrides, probeLog)
+      const probeServers = async () => {
+        const result = await enabledMcpServers(
+          probe,
+          cwd,
+          home,
+          [...overrides, ...fastFlags(options.fast)],
+          probeLog
+        )
+        checkServiceTier(options.fast, result.config.service_tier)
+        return result
+      }
+      const first = await probeServers()
       const initialFileCount = files.size
       nativeMarkers = first.markers
       nativeProfile = first.profile
@@ -450,7 +465,7 @@ export const codex: HarnessAdapter = {
         complete.some((arg, index) => arg !== overrides[index])
       ) {
         overrides = complete
-        const remaining = await enabledMcpServers(probe, cwd, home, overrides, probeLog)
+        const remaining = await probeServers()
         if (
           JSON.stringify(remaining.markers) !== JSON.stringify(nativeMarkers) ||
           remaining.profile !== nativeProfile
@@ -508,6 +523,7 @@ export const codex: HarnessAdapter = {
               ),
               ...overrides,
               ...execLog,
+              ...fastFlags(options.fast),
               '-c',
               'sandbox_mode=' + sandbox,
               '-c',
@@ -515,7 +531,7 @@ export const codex: HarnessAdapter = {
               'app-server'
             ],
             fingerprint: createHash('sha256')
-              .update(JSON.stringify([policySources, [...files].sort(), merged]))
+              .update(JSON.stringify([policySources, [...files].sort(), merged, options.fast]))
               .digest('hex'),
             verify: recheck
           }

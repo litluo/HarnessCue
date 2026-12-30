@@ -112,6 +112,8 @@ export class Runner {
     delegation()
     this.shutdownSignal.throwIfAborted()
     signal?.throwIfAborted()
+    if (input.fast !== undefined && typeof input.fast !== 'boolean')
+      throw new DomainError('fast 必须为布尔值。')
     const { harness, model, effort, session_key } = input
     const mode = input.mode ?? (input.cwd ? 'read' : 'text')
     if (this.readOnly && ((mode !== 'read' && mode !== 'text') || input.isolation === 'worktree'))
@@ -136,6 +138,8 @@ export class Runner {
       throw new DomainError('worktree 隔离不支持 session_key。')
     if (mode === 'write' && !isolated) this.checkWrite(cwd)
     const capabilities = harnessAdapter(harness).capabilities
+    if (input.fast !== undefined && !capabilities.supportsFast)
+      throw new DomainError(harness + ' 当前入口不支持显式 fast 参数。')
     if (effort && !capabilities.supportsEffort)
       throw new DomainError(harness + ' 当前入口不支持显式 effort。')
     if (mode === 'write' && !capabilities.supportsWrite)
@@ -194,6 +198,7 @@ export class Runner {
       cwd,
       model,
       effort,
+      fast: input.fast,
       ...fallback,
       effective_mode: degraded ? 'text' : mode,
       activity: []

@@ -322,6 +322,7 @@ export const antigravity: HarnessAdapter = {
     }
   },
   capabilities: {
+    supportsFast: false,
     supportsEffort: true,
     supportsEphemeral: false,
     supportsWrite: true,

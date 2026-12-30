@@ -56,7 +56,7 @@ export type CallProbe = (
   cwd: string,
   interaction: ProbeInteraction
 ) => Promise<void>
-export type SessionIdentity = { model: string | null; effort: string | null }
+export type SessionIdentity = { fast?: boolean; model: string | null; effort: string | null }
 type ModelOptions = SessionIdentity
 export type CallOptions = ModelOptions & {
   ephemeral: boolean

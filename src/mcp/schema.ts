@@ -1,3 +1,4 @@
+import { harnessAdapters } from '../adapters/registry.ts'
 import { harnessNames } from '../contracts/agents.ts'
 import { monitorUri, maxWaitMs, type Inputs } from '../contracts/tools.ts'
 
@@ -18,6 +19,8 @@ interface Schema {
   additionalProperties?: false
   items?: Schema
   anyOf?: Schema[]
+  if?: { required: string[] }
+  then?: { properties: Record<string, Schema> }
 }
 export function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -28,6 +31,10 @@ export function valid(schema: Schema, value: unknown): boolean {
     case 'object':
       return (
         record(value) &&
+        (!schema.if?.required.every((key) => Object.hasOwn(value, key)) ||
+          Object.entries(schema.then!.properties).every(
+            ([key, rule]) => !Object.hasOwn(value, key) || valid(rule, value[key])
+          )) &&
         schema.required!.every((k) => Object.hasOwn(value, k)) &&
         Object.entries(value).every(
           ([k, v]) => Object.hasOwn(schema.properties!, k) && valid(schema.properties![k], v)
@@ -88,11 +95,15 @@ const harness = choice(...Object.keys(harnessNames)),
   cwd = string(4096),
   session_key = string(),
   task_id = string()
+const fastHarness = choice(
+  ...harnessAdapters.filter((a) => a.capabilities.supportsFast).map((a) => a.id)
+)
 const base = {
   harness,
   prompt: string(1048576),
   cwd,
   session_key,
+  fast: boolean,
   ephemeral: boolean,
   timeout_sec: integer(0, 2147483),
   idle_timeout_sec: integer(0, 2147483),
@@ -167,8 +178,16 @@ function tool(
 ) {
   return {
     name,
-    description,
-    inputSchema,
+    description: ['harness_ask', 'harness_start', 'harness_run'].includes(name)
+      ? description + ' fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
+      : description,
+    inputSchema: inputSchema.properties?.fast
+      ? {
+          ...inputSchema,
+          if: { required: ['fast'] },
+          then: { properties: { harness: fastHarness } }
+        }
+      : inputSchema,
     annotations: {
       readOnlyHint,
       destructiveHint: !readOnlyHint,

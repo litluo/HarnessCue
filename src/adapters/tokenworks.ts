@@ -6,7 +6,7 @@ import { join, resolve, win32, dirname } from 'node:path'
 import { parseDocument } from 'yaml'
 import { harnessNames, type ReasoningOptions } from '../contracts/agents.ts'
 import { jsonFile, readLocalBytes, record } from '../harnesses/models.ts'
-import { dsh, prepareDsh, buildCall } from './dsh.ts'
+import { createDshStreamParser, dsh, prepareDsh, buildCall } from './dsh.ts'
 import {
   profile,
   providerId,
@@ -69,9 +69,9 @@ function home(checkout?: string) {
   function check(path: string) {
     const target = diskPath(path)
     if (checkout && containsPath(checkout, target))
-      throw new DomainError('词元工坊数据目录位于只读工作区内。')
+      throw new DomainError('USTC 词元工坊数据目录位于只读工作区内。')
     if (!containsPath(actual, target))
-      throw new DomainError('词元工坊数据路径指向独立数据目录之外，已拒绝调用。')
+      throw new DomainError('USTC 词元工坊数据路径指向独立数据目录之外，已拒绝调用。')
   }
   check(actual)
   for (const name of [
@@ -119,13 +119,13 @@ async function copyCache({ root, check }: ReturnType<typeof home>, dest: string)
       if (err.code !== 'ENOENT') throw err
     })
     if (!info || info.isSymbolicLink()) return
-    if (++count > 512 || depth > 8) throw new DomainError('词元工坊配置缓存条目过多。')
+    if (++count > 512 || depth > 8) throw new DomainError('USTC 词元工坊配置缓存条目过多。')
     if (info.isDirectory() && name.startsWith('tokenworks/')) {
       for await (const child of await opendir(path)) await copy(name + '/' + child.name, depth + 1)
     } else if (info.isFile()) {
       const bytes = await readLocalBytes(root, name)
       if (!bytes || (remaining -= bytes.length) < 0)
-        throw new DomainError('词元工坊缓存过大或无法安全读取。')
+        throw new DomainError('USTC 词元工坊缓存过大或无法安全读取。')
       const target = join(dest, name)
       await mkdir(dirname(target), { recursive: true, mode: 0o700 })
       await writeFile(target, bytes, { flag: 'wx', mode: 0o600 })
@@ -150,14 +150,14 @@ async function bootstrap(query: ProbeQuery, probeRoot: string) {
     await createProfile(dir)
     const text = await query(['--profile', 'tw', '--dump-default-config'], 15000, { DSH_HOME: dir })
     const doc = parseDocument(text, { logLevel: 'silent' })
-    if (doc.errors.length) throw new DomainError('无法解析词元工坊默认配置。')
+    if (doc.errors.length) throw new DomainError('无法解析 USTC 词元工坊默认配置。')
     const data = doc.toJS({ maxAliasCount: 20 })
     const rows = Array.isArray(data) ? data : record(data).plugins
     const plugin = Array.isArray(rows)
       ? rows.find((row) => record(row).id === 'tokenworks-bootstrap')
       : record(rows ?? data)['tokenworks-bootstrap']
     if (!plugin || typeof plugin !== 'object')
-      throw new DomainError('未找到 tokenworks-bootstrap，请核对词元工坊入口。')
+      throw new DomainError('未找到 tokenworks-bootstrap，请核对 USTC 词元工坊入口。')
     return record(record(plugin).config ?? plugin)
   }, probeRoot)
 }
@@ -199,15 +199,16 @@ async function settings(root: string, route: string) {
 function displayId(route: string, provider: string, id: string) {
   return provider === route && !id.includes('/') ? id : provider + '/' + id
 }
-const label = '词元工坊 Desktop'
+const label = harnessNames.tokenworks
 export const tokenworks: HarnessAdapter = {
   ...dsh,
+  parseStreamLine: createDshStreamParser(label),
   id: 'tokenworks',
   optional: true,
   name: harnessNames.tokenworks,
   capabilities: {
     ...dsh.capabilities,
-    sessionNote: '会话使用词元工坊独立数据目录，无痕会话随临时目录销毁。'
+    sessionNote: '会话使用 USTC 词元工坊独立数据目录，无痕会话随临时目录销毁。'
   },
   discoverPaths({ platform, env }) {
     const paths =
@@ -319,7 +320,7 @@ export const tokenworks: HarnessAdapter = {
     const route = input.catalog?.dshDefaultProvider ?? 'ustc-llm'
     const config = await settings(root, route)
     if (!input.model && !config.configured)
-      throw new DomainError('词元工坊未配置默认模型，请显式指定 model。')
+      throw new DomainError('USTC 词元工坊未配置默认模型，请显式指定 model。')
     // Null delegates to the live structured provider/model in modelSelection.
     const qualified =
       input.model && !input.model.includes('/') ? route + '/' + input.model : input.model

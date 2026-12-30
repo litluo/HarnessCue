@@ -13,6 +13,7 @@ export interface Request {
   prompt: string
   cwd?: string
   model?: string
+  fast?: boolean
   effort?: string
   session_key?: string
   ephemeral?: boolean
@@ -64,6 +65,7 @@ export interface Task {
   isolation?: Isolation
   worktree?: WorktreeSummary
   model?: string | null
+  fast?: boolean
   effort?: string | null
   status: TaskState
   created_at: number
@@ -90,6 +92,7 @@ export type Session = Required<SessionFilter> & {
   transport?: 'app-server'
   mode: Mode
   model: string | null
+  fast?: boolean
   effort: string | null
   requestedModel: string | null
   requestedEffort: string | null
@@ -112,7 +115,7 @@ export type MonitorHarness = Pick<
 > & { note?: string; truncated?: boolean }
 export type MonitorSession = Pick<
   Session,
-  'harness' | 'session_key' | 'cwd' | 'model' | 'effort' | 'updated_at'
+  'harness' | 'session_key' | 'cwd' | 'model' | 'effort' | 'fast' | 'updated_at'
 > & { masked?: boolean }
 export type SessionPolicy = 'auto' | 'always' | 'never'
 export interface Snapshot {

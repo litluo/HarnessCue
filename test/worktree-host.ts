@@ -189,9 +189,18 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
   if (runner.readOnly) {
     await wait('当前服务为只读模式')
     assert.match(elements.main.text, /Worktree · 已保留/)
+    assert.ok(elements.main.find('快速模式'))
+    const standard = structuredClone(initial) as {
+      structuredContent: { detail: { fast: boolean } }
+    }
+    standard.structuredContent.detail.fast = false
+    send({ method: 'ui/notifications/tool-result', params: standard })
+    await wait('标准模式（关闭快速）')
     assert.doesNotMatch(elements.main.text, /清理 Worktree/)
     tabs[1].onclick()
     assert.match(elements.main.text, /当前服务为只读模式.*CLI 支持写入，服务已禁用/)
+    assert.equal(elements.main.matches('支持快速模式').length, 1)
+    assert.match(elements.main.text, /USTC 词元工坊/)
     const move = async (direction: string, index = 0) => {
       const first = elements.main.matches(direction)[index]
       assert.ok(!first.disabled)

@@ -64,6 +64,18 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity`、`copilot` 和可选的 `tokenworks`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
+### Codex 快速模式
+
+先用 `harness_list` 查看 `capabilities.supportsFast`。仅当该值为 `true` 时，才可在 `harness_ask`、`harness_run` 或 `harness_start` 中传入 `fast`。目前仅 Codex 支持。例如向 `harness_ask` 传入以下参数。
+
+```json
+{"harness":"codex","mode":"text","fast":true,"prompt":"只回复 OK"}
+```
+
+- `fast: true` 请求快速模式，`fast: false` 显式关闭。省略参数沿用本机 Codex 配置。请使用布尔值，其他入口即使传 `false` 也会在入队前被拒绝。
+- `fast` 与思考强度 `effort` 可分别设置。使用同一 `session_key` 切换三种选择时会新建会话，常驻进程也按选择隔离。
+- 任务详情只标出显式选择的「快速模式」或「标准模式（关闭快速）」。实际可用性取决于本机 Codex 版本、账号与模型支持。
+
 ### 原生会话落盘策略
 
 在启动服务的环境中设置 `HARNESSCUE_PERSIST_SESSIONS`，重启后可在看板「会话管理」页核对。仅接受以下三个值。
@@ -80,9 +92,9 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 默认 `inplace` 写入在同一服务中按目录互斥。同目录和父子目录的写任务会排队串行，其他目录可并行。共享同一任务库的另一宿主正在写入重叠目录时，请等它完成，或改用 `isolation: "worktree"` 在独立检出中并行开发。`read` 和 `text` 不受写目录互斥限制。
 
-### 词元工坊（TokenWorks）
+### USTC 词元工坊
 
-先在词元工坊桌面端登录并确认模型可用。Windows 和 macOS 自动检查桌面内置入口。其他安装位置可设置 `HARNESSCUE_ENTRY_TOKENWORKS`，指向词元工坊随附的 CLI。探测不会搜索 PATH 中的独立 `dsh`。词元工坊只作为委派目标，继续在原有 MCP 宿主注册 HarnessCue。
+先在 USTC 词元工坊桌面端登录并确认模型可用。Windows 和 macOS 自动检查桌面内置入口。其他安装位置可设置 `HARNESSCUE_ENTRY_TOKENWORKS`，指向 USTC 词元工坊随附的 CLI。探测不会搜索 PATH 中的独立 `dsh`。USTC 词元工坊只作为委派目标，继续在原有 MCP 宿主注册 HarnessCue。
 
 未安装且未配置时，全量列表、看板和 `--doctor` 隐藏该入口。调用 `harness_list` 并传入 `{"harness":"tokenworks","refresh":true}` 可单独排查。已发现但未验证通过的入口、指定路径错误的入口也会出现在全量列表中。
 
@@ -167,7 +179,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 在支持 MCP Apps 的宿主调用 `harness_open_monitor`。支持对应扩展入口的 Antigravity 也可从辅助面板或全局入口打开。看板使用内嵌资源 `ui://harnesscue/monitor.html`，通过仅应用可见的 `harness_app_snapshot` 获取数据。
 
 - **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
-- **Harness 与模型** 展开入口查看路径、版本、模型和思考强度。使用卡片标题中的 ↑ / ↓ 调整本机入口顺序，点「恢复默认顺序」清除偏好。顺序保存在本机 SQLite，重启后保留，共享同一数据库的服务共用该偏好。只读服务也能调整排序，不影响 `harness_list` 的返回顺序。安装或升级 CLI 后点「刷新扫描」。
+- **Harness 与模型** 展开入口查看路径、版本、模型、思考强度和快速模式支持情况。使用卡片标题中的 ↑ / ↓ 调整本机入口顺序，点「恢复默认顺序」清除偏好。顺序保存在本机 SQLite，重启后保留，共享同一数据库的服务共用该偏好。只读服务也能调整排序，不影响 `harness_list` 的返回顺序。安装或升级 CLI 后点「刷新扫描」。
 - **会话管理** 显示当前原生会话落盘策略，可确认重置单条或全部绑定。全部重置包括快照中因容量限制未展示的绑定。标识已脱敏的条目不能直接按显示值重置。
 
 顶部状态条显示服务版本、模式、连接状态、最近成功刷新时间和连续失败次数。若只收到文本摘要，请核对宿主是否在 `capabilities.extensions["io.modelcontextprotocol/ui"]` 声明 `text/html;profile=mcp-app`。若提示未授权，请将 `harness_app_snapshot` 加入 MCP 白名单并重载服务。

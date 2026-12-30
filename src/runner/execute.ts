@@ -98,6 +98,8 @@ async function invokeTurn(
   first: boolean
 ) {
   signal.throwIfAborted()
+  if (input.fast !== undefined && typeof input.fast !== 'boolean')
+    throw new DomainError('fast 必须为布尔值。')
   const { path } = catalog
   if (!path || catalog.status !== 'ready')
     throw new DomainError(catalog.preferenceError || 'Harness 入口未就绪，请运行 --doctor。')
@@ -111,7 +113,13 @@ async function invokeTurn(
     effort = input.effort ?? null
   if (effort && (!adapter.capabilities.supportsEffort || !catalog.capabilities.supportsEffort))
     throw new DomainError(harness + ' 当前入口不支持显式 effort。')
-  const options = { model, effort, ephemeral, catalog, appServer: Boolean(pool) }
+  const fast = input.fast
+  if (
+    fast !== undefined &&
+    (!adapter.capabilities.supportsFast || !catalog.capabilities.supportsFast)
+  )
+    throw new DomainError(harness + ' 当前入口不支持显式 fast 参数。')
+  const options = { fast, model, effort, ephemeral, catalog, appServer: Boolean(pool) }
   const build =
     mode === 'write'
       ? adapter.buildWriteCall
@@ -144,6 +152,7 @@ async function invokeTurn(
           task.warning = [task.warning, warning].filter(Boolean).join(' ')
         }
   const slot = await pool?.acquire({
+    fast,
     path,
     workspace,
     mode,
@@ -185,11 +194,12 @@ async function invokeTurn(
         catalog,
         identity.model !== catalog.configuredModel ? (identity.model ?? model) : model
       ).defaultLevel
-    const binding = { mode, requestedModel: model, requestedEffort: effort, ...identity }
+    const binding = { mode, fast, requestedModel: model, requestedEffort: effort, ...identity }
     const previous = first ? turn.lease?.previous : undefined
     const sameRequest =
       previous &&
       previous.mode === mode &&
+      previous.fast === fast &&
       previous.requestedModel === model &&
       previous.requestedEffort === effort
     if (slot) {

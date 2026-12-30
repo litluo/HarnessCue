@@ -205,6 +205,8 @@ export function tasks(
     ),
     el('p', 'meta', usage(current))
   )
+  if (current.fast !== undefined)
+    panel.append(el('span', 'chip', current.fast ? '快速模式' : '标准模式（关闭快速）'))
   if (current.worktree) panel.append(worktreePanel(current, data.readOnly ? undefined : remove))
   if (current.warning) panel.append(el('p', 'warning', current.warning))
   if (current.error) panel.append(el('p', 'error', current.error))
@@ -273,6 +275,7 @@ export function harnesses(data: Snapshot, scan: () => void, save: (order: Harnes
       cap.supportsSessionResume ? '可续接' : '不支持续接'
     ])
       card.append(el('span', 'chip', label))
+    if (cap.supportsFast) card.append(el('span', 'chip', '支持快速模式'))
     if (h.note) card.append(el('p', 'sub', h.note))
     card.append(el('p', 'sub', cap.sessionNote))
     if (h.configuredModel) card.append(el('p', 'sub', '默认模型 · ' + h.configuredModel))

@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { setup } from './helpers.ts'
 import { env } from './worktree-fixture.ts'
 import { host } from './host.ts'
-import { tools, valid } from '../src/mcp/schema.ts'
+import { availableTools, tools, valid } from '../src/mcp/schema.ts'
 import { createProtocol } from '../src/mcp/protocol.ts'
 import { Runner } from '../src/runner/index.ts'
 import { Storage } from '../src/storage/index.ts'
@@ -41,6 +41,23 @@ test('protocol versions, invalid requests, strict tool schemas', async () => {
     const check = (name: string, args: unknown) =>
       valid(tools.find((t) => t.name === name)!.inputSchema, args)
     const input = { harness: 'claude', prompt: 'hello' }
+    for (const name of ['harness_ask', 'harness_start', 'harness_run']) {
+      const args = { ...input, harness: 'codex', cwd: '.' }
+      for (const fast of [true, false]) assert.ok(check(name, { ...args, fast }))
+      for (const fast of ['true', 1, null, {}]) assert.ok(!check(name, { ...args, fast }))
+    }
+    for (const readOnly of [true, false]) {
+      for (const tool of availableTools(true, readOnly).filter((t) =>
+        ['harness_ask', 'harness_start', 'harness_run'].includes(t.name)
+      )) {
+        for (const harness of ['claude', 'copilot', 'antigravity', 'tokenworks', 'dsh', 'codex']) {
+          const params = { harness, cwd: '.', prompt: 'test' }
+          assert.ok(valid(tool.inputSchema, params))
+          for (const fast of [true, false])
+            assert.equal(valid(tool.inputSchema, { ...params, fast }), harness === 'codex')
+        }
+      }
+    }
     const forced = { action: 'remove', worktree_id: 'id', confirm_token: 'a'.repeat(64) }
     assert.ok(!check('harness_worktrees', forced))
     assert.ok(!check('harness_worktrees', { ...forced, force: false }))

@@ -309,6 +309,22 @@ function profileConfig(config: Record<string, unknown>, profile: string | undefi
   return profile !== undefined && Object.hasOwn(profiles, profile) ? record(profiles[profile]) : {}
 }
 
+export function fastFlags(fast?: boolean) {
+  if (fast === undefined) return []
+  return fast
+    ? ['-c', 'features.fast_mode=true', '-c', 'service_tier=fast']
+    : ['-c', 'features.fast_mode=false', '-c', 'service_tier=default']
+}
+
+export function checkServiceTier(fast: boolean | undefined, ...tiers: unknown[]) {
+  if (fast !== false) return
+  const conflict = tiers.find((tier) => tier === 'fast' || tier === 'priority')
+  if (conflict)
+    throw new DomainError(
+      'Codex 返回 service_tier=' + conflict + '，与 fast: false 冲突，已阻止提交提示词。'
+    )
+}
+
 function sessionIdentity(
   options: CallOptions,
   layers: ConfigLayer[],
@@ -322,6 +338,7 @@ function sessionIdentity(
     merged
   )
   return {
+    fast: options.fast,
     model: options.model ?? (isModelId(model) ? model : null),
     effort: options.effort ?? (isEffortId(effort) ? effort : null)
   }
