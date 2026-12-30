@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { setup } from './helpers.ts'
+import { env } from './worktree-fixture.ts'
+import { persistSessions, resolveEphemeral } from '../src/runner/environment.ts'
 import { Runner } from '../src/runner/index.ts'
 import { scratch } from '../src/runner/scratch.ts'
 import { harnessAdapter } from '../src/adapters/registry.ts'
@@ -258,5 +260,50 @@ test('idle owner retries a failed release so a second host can resume the sessio
   } finally {
     await a.close()
     await b.close()
+  }
+})
+
+test('native persistence defaults, overrides, keyed locks and read safeguards', async (t) => {
+  assert.equal(persistSessions({}), 'auto')
+  for (const value of ['', 'sometimes', 'true'])
+    assert.throws(
+      () => persistSessions({ HARNESSCUE_PERSIST_SESSIONS: value }),
+      /HARNESSCUE_PERSIST_SESSIONS/
+    )
+  const { cwd, root } = setup(t)
+  env(t, 'HARNESSCUE_PERSIST_SESSIONS', 'invalid')
+  const r = new Runner({ readOnly: true })
+  const input = { harness: 'claude' as const, cwd, prompt: 'ok', model }
+  try {
+    assert.throws(() => r.start(input), /HARNESSCUE_PERSIST_SESSIONS/)
+    assert.equal(resolveEphemeral({ ephemeral: false }, true), true)
+    assert.equal(resolveEphemeral({ ephemeral: false }, false), false)
+    for (const policy of ['auto', 'always', 'never']) {
+      process.env.HARNESSCUE_PERSIST_SESSIONS = policy
+      for (const session_key of [undefined, 'review']) {
+        const expected = policy === 'never' || (policy === 'auto' && !session_key)
+        assert.equal(resolveEphemeral({ session_key }, false), expected)
+        for (const ephemeral of [true, false])
+          assert.equal(resolveEphemeral({ session_key, ephemeral }, false), ephemeral)
+      }
+    }
+    const run = async (session_key?: string, ephemeral?: boolean) => {
+      const result = await r.start({ ...input, session_key, ephemeral }).done
+      assert.equal(result.status, 'succeeded', result.error)
+      return JSON.parse(result.reply!).args.includes('--no-session-persistence')
+    }
+    const lease = t.mock.method(r.db, 'acquire')
+    assert.equal(await run('review'), true)
+    assert.equal(lease.mock.callCount(), 0)
+    assert.equal(await run('review', false), false)
+    assert.equal(lease.mock.callCount(), 1)
+    process.env.HARNESSCUE_PERSIST_SESSIONS = 'always'
+    assert.equal(await run(), false)
+    assert.equal(await run(undefined, true), true)
+    assert.equal(lease.mock.callCount(), 1)
+    const unsafe = await r.start({ ...input, cwd: root }).done
+    assert.match(unsafe.error!, /工作区/)
+  } finally {
+    await r.close()
   }
 })

@@ -16,6 +16,7 @@ import { maxWaitMs } from '../contracts/tools.ts'
 import type { Task, Start, Inputs, SessionFilter, WorktreeResult } from '../contracts/tools.ts'
 import { Storage, replyPage } from '../storage/index.ts'
 import {
+  resolveEphemeral,
   codexTransport,
   concurrency,
   delegation,
@@ -117,6 +118,7 @@ export class Runner {
       throw new DomainError('只读服务禁止写入和 Worktree 隔离。')
     if (mode === 'write') this.db.reconcileDeadOwners()
     const appServer = harness === 'codex' && codexTransport() === 'app-server'
+    const ephemeral = resolveEphemeral(input, appServer)
     const idle_timeout_sec = idleTimeout(input.idle_timeout_sec)
     if (
       !input.prompt.trim() ||
@@ -156,7 +158,7 @@ export class Runner {
         }
       : {}
     const lock =
-      session_key && (appServer || !input.ephemeral) && capabilities.supportsSessionResume
+      session_key && (appServer || !ephemeral) && capabilities.supportsSessionResume
         ? JSON.stringify([harness, cwd, session_key])
         : undefined
     const queued = [...this.jobs.values()].filter((job) => job.task.status === 'queued')
@@ -204,7 +206,7 @@ export class Runner {
     })
     const job = {
       task,
-      input: { ...input, idle_timeout_sec },
+      input: { ...input, ephemeral, idle_timeout_sec },
       lock,
       controller,
       done,

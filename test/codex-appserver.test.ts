@@ -75,11 +75,12 @@ async function until(test: () => boolean) {
 
 test('app-server repeats offline verification, reuses one ephemeral thread and fences reset and selection changes', async (t) => {
   const { root, cwd } = setup(t)
+  env(t, 'HARNESSCUE_PERSIST_SESSIONS', 'always')
   const { events, servers, home } = configure(t, root)
   const r = new Runner(),
     peer = new Runner()
   const run = async (extra: Partial<typeof base> = {}) => {
-    const task = await r.start({ ...base, cwd, ...extra }).done
+    const task = await r.start({ ...base, cwd, ephemeral: false, ...extra }).done
     assert.equal(task.status, 'succeeded', task.error)
     assert.deepEqual(task.usage, {
       inputTokens: 12,

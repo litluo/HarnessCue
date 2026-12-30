@@ -1,3 +1,4 @@
+import { persistSessions } from '../runner/environment.ts'
 import { appVersion } from '../contracts/tools.ts'
 import type { Runner } from '../runner/index.ts'
 import type { Harness, ReasoningOptions } from '../contracts/agents.ts'
@@ -118,6 +119,7 @@ export async function snapshot(
   args: Inputs['harness_app_snapshot'],
   signal: AbortSignal
 ): Promise<Snapshot> {
+  const policy = persistSessions()
   const inventory = await r.list({ refresh: args.refresh_harnesses }, signal)
   signal.throwIfAborted()
   const recent = await r.waitForTasks({ limit: args.limit ?? 30 }, signal)
@@ -126,7 +128,13 @@ export async function snapshot(
     ? (await r.waitForTasks({ task_id: id, include_activity: true }, signal))[0]
     : undefined
   const detail = selected ? taskView(selected, true) : undefined
+  const harnessOrder =
+    args.harness_order === undefined
+      ? r.db.harnessOrder()
+      : r.db.setHarnessOrder(args.harness_order)
   const harnesses = inventory.map((h) => catalog(displayHarness(h)))
+  const ranks = new Map(harnessOrder.map((id, i) => [id, i]))
+  harnesses.sort((a, b) => (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size))
   const tasks: Task[] = [],
     sessions: MonitorSession[] = []
   let truncated = Boolean(detail?.truncated || harnesses.some((h) => h.truncated))
@@ -153,6 +161,8 @@ export async function snapshot(
   const trees = displayWorktrees(await r.worktrees({ action: 'list' }), 22 * 1024)
   return {
     serverVersion: appVersion,
+    persistSessions: policy,
+    harnessOrder,
     readOnly: r.readOnly,
     tasks,
     detail,

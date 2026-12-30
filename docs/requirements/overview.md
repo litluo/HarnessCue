@@ -31,7 +31,7 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 | `harness_sessions` | 管理 | 查看、复用或重置按 `session_key` 绑定的原生会话句柄，支持多轮上下文续接并避免孤立会话堆积。 |
 | `harness_open_monitor` | 只读 | 显示实时状态看板，未声明 UI 能力的宿主获得文本摘要。 |
 | `harness_worktrees` | 管理 | 列出、预览或清理托管工作树，分别展示未提交变更与相对基线的提交成果。看板先预检，强制清理需二次确认。 |
-| `harness_app_snapshot` | App 私有 | 仅向看板提供任务、入口、工作树和会话快照。 |
+| `harness_app_snapshot` | App 私有 | 向看板提供任务、入口、工作树和会话快照，保存入口展示顺序。 |
 
 ## 委派与接入验收
 

@@ -58,7 +58,11 @@
 - 首次接入与看板诊断：细化 MCP Apps 能力协商降级说明、`harness_app_snapshot` 白名单拒绝对话提示、看板连接/版本/刷新状态条、完整 `--print-config` 模板与生效步骤、新增 `--doctor --client <目标>` 客户端注册诊断及 Windows 沙箱归因提示。
 - 新增 Windows / Ubuntu / macOS 三端 GitHub Actions CI（`pnpm check` + `pnpm test`），三平台已验证全绿。
 
-### `v0.2.0-rc.4` 按需可见 Harness 机制与词元工坊适配（进行中）
+### `v0.2.0-rc.4` 按需可见 Harness、词元工坊与接入体验（进行中）
+
+- 增加 `HARNESSCUE_PERSIST_SESSIONS` 全局原生会话落盘策略，支持单次覆盖并保持常驻线程无痕。
+- 看板展示会话策略，允许调整本机入口顺序、持久化偏好和恢复默认顺序。
+- 精简[项目首页](../../README.md)的安装流程，按宿主拆分[客户端配置指南](../guide/clients.md)。
 
 - 引入通用的按需可见（`optional`）Harness 机制：默认隐藏未安装的可选衍生 Harness，仅在探测到本机安装或显式配置入口时出现在 `harness_list`、看板与 `--doctor` 中。
 - 复用 DSH 适配器底层能力，新增可选的词元工坊（`tokenworks`）适配器：隔离数据目录与配置覆盖、异步就绪等待防 `NOT_READY` 竞态、离线目录解析模型与思考强度，完整支持 `text` / `read` / `write` / `worktree` / 会话复用。

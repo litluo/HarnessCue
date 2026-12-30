@@ -37,7 +37,8 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     dataset: Record<string, string> = {}
     textContent = ''
     open = false
-    onclick = () => {}
+    disabled = false
+    onclick: (event?: Event) => void = () => {}
     onclose = () => {}
     setAttribute() {}
     getBoundingClientRect() {
@@ -71,6 +72,11 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     addEventListener() {}
     get text(): string {
       return [this.textContent, ...this.children.map((c) => c.text)].join(' ')
+    }
+    matches(text: string): Element[] {
+      return this.textContent === text
+        ? [this]
+        : this.children.flatMap((child) => child.matches(text))
     }
     find(text: string): Element | undefined {
       return this.textContent === text ? this : this.children.map((c) => c.find(text)).find(Boolean)
@@ -186,10 +192,39 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     assert.doesNotMatch(elements.main.text, /清理 Worktree/)
     tabs[1].onclick()
     assert.match(elements.main.text, /当前服务为只读模式.*CLI 支持写入，服务已禁用/)
+    const move = async (direction: string, index = 0) => {
+      const first = elements.main.matches(direction)[index]
+      assert.ok(!first.disabled)
+      let stopped = false
+      const event = new Event('click', { cancelable: true })
+      event.stopPropagation = () => {
+        stopped = true
+      }
+      first.onclick(event)
+      assert.ok(event.defaultPrevented && stopped)
+      const until = Date.now() + 3000
+      while (elements.main.matches(direction).includes(first) && Date.now() < until) await delay(10)
+      assert.ok(!elements.main.matches(direction).includes(first))
+    }
+    assert.ok(elements.main.find('↑')!.disabled)
+    assert.ok(elements.main.matches('↓').at(-1)!.disabled)
+    await move('↓')
+    await wait('恢复默认顺序')
+    assert.deepEqual(runner.db.harnessOrder().slice(0, 2), ['claude', 'codex'])
+    assert.ok(elements.main.text.indexOf('Claude Code') < elements.main.text.indexOf('Codex'))
+    await move('↑', 1)
+    assert.deepEqual(runner.db.harnessOrder().slice(0, 2), ['codex', 'claude'])
+    await move('↓')
+    elements.main.find('恢复默认顺序')!.onclick()
+    const until = Date.now() + 3000
+    while (elements.main.find('恢复默认顺序') && Date.now() < until) await delay(10)
+    assert.deepEqual(runner.db.harnessOrder(), [])
+    assert.ok(elements.main.text.indexOf('Claude Code') > elements.main.text.indexOf('Codex'))
     tabs[2].onclick()
+    assert.match(elements.main.text, /原生会话落盘：始终无痕/)
     assert.match(elements.main.text, /当前服务为只读模式.*会话绑定/)
     assert.doesNotMatch(elements.main.text, /全部重置|重置会话/)
-    assert.deepEqual(calls, [])
+    assert.deepEqual(calls, Array(4).fill('harness_app_snapshot'))
     return
   }
   await wait('清理 Worktree')

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { env } from './worktree-fixture.ts'
 import { monitorCleanup } from './worktree-host.ts'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
@@ -611,6 +612,7 @@ test('text monitor excludes only local pending terminals until their retry succe
 })
 
 test('built read-only monitor labels CLI capabilities and hides cleanup and reset controls', async (t) => {
+  env(t, 'HARNESSCUE_PERSIST_SESSIONS', 'never')
   const r = new Runner(new Storage(':memory:'), { readOnly: true })
   r.list = async () => inventory()
   try {
@@ -653,5 +655,68 @@ test('built read-only monitor labels CLI capabilities and hides cleanup and rese
     assert.ok(check.mock.callCount() > 0 && check.mock.calls.every((call) => !call.arguments[0]))
   } finally {
     await r.close()
+  }
+})
+
+test('app-only ordering persists across restart and resets without changing harness_list', async (t) => {
+  setup(t)
+  env(t, 'HARNESSCUE_PERSIST_SESSIONS', 'always')
+  const ids = inventory().map((h) => h.id)
+  const r = new Runner({ readOnly: true })
+  r.list = async () => inventory()
+  try {
+    assert.deepEqual(r.db.harnessOrder(), [])
+    assert.deepEqual(
+      r.db.setHarnessOrder([
+        'claude',
+        '__proto__',
+        'bad',
+        'claude',
+        'constructor'
+      ] as Harness['id'][]),
+      ['claude']
+    )
+    const { call, handshake } = client(r)
+    await handshake()
+    for (const invalid of [['bad'], Array(33).fill('codex'), 'claude'])
+      assert.equal(
+        (await call('harness_app_snapshot', { harness_order: invalid })).error.code,
+        -32602
+      )
+    const view = (await call('harness_app_snapshot', { harness_order: ['dsh', 'claude', 'dsh'] }))
+      .result.structuredContent
+    assert.equal(view.persistSessions, 'always')
+    assert.deepEqual(view.harnessOrder, ['dsh', 'claude'])
+    assert.deepEqual(
+      view.harnesses.map((h: Harness) => h.id),
+      ['dsh', 'claude', ...ids.filter((id) => id !== 'dsh' && id !== 'claude')]
+    )
+    assert.deepEqual(
+      JSON.parse((await call('harness_list')).result.content[0].text).harnesses.map(
+        (h: Harness) => h.id
+      ),
+      ids
+    )
+  } finally {
+    await r.close()
+  }
+  const peer = new Runner()
+  peer.list = async () => inventory()
+  try {
+    const { call, handshake } = client(peer)
+    await handshake()
+    assert.deepEqual((await call('harness_open_monitor')).result.structuredContent.harnessOrder, [
+      'dsh',
+      'claude'
+    ])
+    const reset = (await call('harness_app_snapshot', { harness_order: [] })).result
+      .structuredContent
+    assert.deepEqual(
+      reset.harnesses.map((h: Harness) => h.id),
+      ids
+    )
+    assert.deepEqual(peer.db.harnessOrder(), [])
+  } finally {
+    await peer.close()
   }
 })

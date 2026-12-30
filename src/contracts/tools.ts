@@ -114,7 +114,10 @@ export type MonitorSession = Pick<
   Session,
   'harness' | 'session_key' | 'cwd' | 'model' | 'effort' | 'updated_at'
 > & { masked?: boolean }
+export type SessionPolicy = 'auto' | 'always' | 'never'
 export interface Snapshot {
+  persistSessions: SessionPolicy
+  harnessOrder: HarnessId[]
   serverVersion: string
   readOnly?: boolean
   tasks: Task[]
@@ -126,7 +129,12 @@ export interface Snapshot {
 }
 export interface Inputs {
   harness_open_monitor: { tab?: MonitorTab; task_id?: string }
-  harness_app_snapshot: { refresh_harnesses?: boolean; task_id?: string; limit?: number }
+  harness_app_snapshot: {
+    harness_order?: HarnessId[]
+    refresh_harnesses?: boolean
+    task_id?: string
+    limit?: number
+  }
   harness_list: { refresh?: boolean; harness?: HarnessId }
   harness_ask: Request & { allow_fallback?: boolean; mode?: 'text' | 'read' }
   harness_run: Request & { cwd: string; isolation?: Isolation }

@@ -11,7 +11,7 @@ import { activityObject } from '../adapters/activity.ts'
 import { record } from '../harnesses/models.ts'
 import { scratch } from './scratch.ts'
 import { runProbeProcess } from '../harnesses/index.ts'
-import { childEnvironment } from './environment.ts'
+import { resolveEphemeral, childEnvironment } from './environment.ts'
 import { invoke } from './process.ts'
 
 // Only startup diagnostics may be replayed. Unknown events, plain output and a
@@ -105,7 +105,7 @@ async function invokeTurn(
   const workspace = turn.workspace ?? task.cwd
   const adapter = harnessAdapter(harness)
   const pool = harness === 'codex' ? turn.pool : undefined
-  const ephemeral = pool ? true : (input.ephemeral ?? !input.session_key)
+  const ephemeral = resolveEphemeral(input, Boolean(pool))
   const key = turn.lease?.key
   const model = input.model ?? null,
     effort = input.effort ?? null

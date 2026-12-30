@@ -216,8 +216,13 @@ export const tools = [
   {
     ...tool(
       'harness_app_snapshot',
-      '获取看板快照。',
-      object({ refresh_harnesses: boolean, task_id, limit: integer(1, 100) }),
+      '获取看板快照，可保存本机入口展示顺序，空数组恢复默认。',
+      object({
+        harness_order: { type: 'array', items: harness, minItems: 0, maxItems: 32 },
+        refresh_harnesses: boolean,
+        task_id,
+        limit: integer(1, 100)
+      }),
       true
     ),
     _meta: { ui: { visibility: ['app'] } }

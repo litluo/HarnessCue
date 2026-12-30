@@ -156,7 +156,11 @@ function render() {
           removeTree
         )
       : tab === 'harnesses'
-        ? harnesses(data, () => void refresh('scan'))
+        ? harnesses(
+            data,
+            () => void refresh('scan'),
+            (harness_order) => void refresh(undefined, { harness_order })
+          )
         : sessions(data, reset)
   view.replaceChildren(next)
   for (const panel of view.querySelectorAll('details')) panel.open = expanded.has(panel.dataset.id!)
@@ -207,6 +211,7 @@ async function refresh(
     if (action && action !== 'scan') await call(action, args)
     if (stopped || current !== revision) return
     const snapshot = await call('harness_app_snapshot', {
+      ...(!action ? args : {}),
       ...(selected ? { task_id: selected } : {}),
       ...(action === 'scan' ? { refresh_harnesses: true } : {})
     }).catch((error) => {

@@ -1,3 +1,4 @@
+import { harnessNames, type HarnessId } from '../contracts/agents.ts'
 import { DomainError } from '../adapters/utils.ts'
 import { Worktrees, immediate } from './worktrees.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -90,6 +91,7 @@ function migrate(db: DatabaseSync) {
     if (!names.includes('version'))
       db.exec('ALTER TABLE sessions ADD COLUMN version INTEGER NOT NULL DEFAULT 0')
     if (!names.includes('leaseOwner')) db.exec('ALTER TABLE sessions ADD COLUMN leaseOwner TEXT')
+    db.exec('CREATE TABLE IF NOT EXISTS ui_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
     db.exec('COMMIT')
   } catch (error) {
     db.exec('ROLLBACK')
@@ -97,7 +99,37 @@ function migrate(db: DatabaseSync) {
   }
 }
 
+function cleanOrder(value: unknown): HarnessId[] {
+  if (!Array.isArray(value)) return []
+  return [
+    ...new Set(
+      value.filter(
+        (id): id is HarnessId => typeof id === 'string' && Object.hasOwn(harnessNames, id)
+      )
+    )
+  ]
+}
 export class Storage {
+  harnessOrder(): HarnessId[] {
+    const row = this.db.prepare("SELECT value FROM ui_prefs WHERE key='harness_order'").get()
+    if (!row) return []
+    try {
+      return cleanOrder(JSON.parse(String(row.value)))
+    } catch {
+      return []
+    }
+  }
+  setHarnessOrder(order: HarnessId[]): HarnessId[] {
+    const ids = cleanOrder(order)
+    if (ids.length)
+      this.db
+        .prepare(
+          "INSERT INTO ui_prefs(key,value) VALUES('harness_order',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+        .run(JSON.stringify(ids))
+    else this.db.prepare("DELETE FROM ui_prefs WHERE key='harness_order'").run()
+    return ids
+  }
   readonly path: string
   private nextCheck = 0
   private recoveryFailed = false

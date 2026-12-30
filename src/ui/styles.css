@@ -309,6 +309,21 @@ pre {
   text-align: center;
   color: var(--muted);
 }
+.order-controls {
+  display: inline-flex;
+  gap: 4px;
+  margin-inline-start: 10px;
+  vertical-align: middle;
+}
+.move {
+  padding: 1px 6px;
+  min-width: 26px;
+  line-height: 1.4;
+  color: var(--accent);
+}
+.move:disabled {
+  opacity: 0.38;
+}
 summary {
   cursor: pointer;
 }

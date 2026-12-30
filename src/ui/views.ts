@@ -1,4 +1,4 @@
-import { harnessNames } from '../contracts/agents.ts'
+import { harnessNames, type HarnessId } from '../contracts/agents.ts'
 import type { WorktreeSummary, MonitorSession, Snapshot, Task } from '../contracts/tools.ts'
 
 const labels: Record<string, string> = {
@@ -225,7 +225,7 @@ export function tasks(
   return section
 }
 
-export function harnesses(data: Snapshot, scan: () => void) {
+export function harnesses(data: Snapshot, scan: () => void, save: (order: HarnessId[]) => void) {
   const section = viewSection(data)
   const ready = data.harnesses.filter((h) => h.status === 'ready').length
   const title = row(
@@ -233,15 +233,37 @@ export function harnesses(data: Snapshot, scan: () => void) {
     button('刷新扫描', scan)
   )
   title.classList.add('tools')
+  const saved = data.harnessOrder ?? []
+  if (saved.length) title.append(button('恢复默认顺序', () => save([])))
   section.append(title)
-  for (const h of data.harnesses) {
+  const ids = data.harnesses.map((h) => h.id)
+  for (const [index, h] of data.harnesses.entries()) {
+    const moves = el('span', 'order-controls')
+    for (const step of [-1, 1]) {
+      const target = ids[index + step]
+      const control = el('button', 'move', step < 0 ? '↑' : '↓')
+      control.disabled = !target
+      control.dataset.id = h.id + '-move-' + step
+      control.title = (step < 0 ? '上移' : '下移') + harnessNames[h.id]
+      control.setAttribute('aria-label', control.title)
+      control.onclick = (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!target) return
+        // Preserve the slots of temporarily hidden optional entries.
+        const order = [...new Set([...saved, ...ids])]
+        save(order.map((id) => (id === h.id ? target : id === target ? h.id : id)))
+      }
+      moves.append(control)
+    }
     const card = el('details'),
       summary = el('summary')
     card.dataset.id = h.id
     summary.append(
       el('strong', '', harnessNames[h.id]),
       badge(h.status),
-      el('span', 'meta', '  ' + (h.version ?? '') + ' · ' + h.models.length + ' 个模型')
+      el('span', 'meta', '  ' + (h.version ?? '') + ' · ' + h.models.length + ' 个模型'),
+      moves
     )
     card.append(summary, el('p', 'path', h.path ?? '无可用入口'))
     const cap = h.capabilities
@@ -271,6 +293,8 @@ export function harnesses(data: Snapshot, scan: () => void) {
 
 export function sessions(data: Snapshot, reset: (item?: MonitorSession) => void) {
   const section = viewSection(data)
+  const policy = { auto: '自动', always: '始终落盘', never: '始终无痕' }
+  section.append(el('p', 'sub', '原生会话落盘：' + policy[data.persistSessions ?? 'auto']))
   const title = row(el('h2', '', '会话绑定'))
   if (!data.readOnly) title.append(button('全部重置', () => reset(), 'danger'))
   title.classList.add('tools')
