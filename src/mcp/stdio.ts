@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
 import { Runner } from '../runner/index.ts'
 import { batchError, createProtocol, rpcError } from './protocol.ts'
+import { preloadMonitor } from './resources.ts'
 import { record } from './schema.ts'
 
 export const frameLimit = 2 * 1024 * 1024
@@ -176,6 +177,7 @@ export async function stdio(readOnly?: boolean) {
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
   try {
+    await preloadMonitor()
     await serve(process.stdin, process.stdout, new Runner({ readOnly }), shutdown.signal)
   } finally {
     process.off('SIGINT', stop)

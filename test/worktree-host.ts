@@ -6,29 +6,8 @@ import { createProtocol } from '../src/mcp/protocol.ts'
 import type { Runner } from '../src/runner/index.ts'
 
 // Exercise the built SDK and click handlers through a parent-window transport.
-export async function monitorCleanup(runner: Runner, task_id: string, id: string, dirty = true) {
-  const rpc = createProtocol(runner)
-  let requestId = 0
-  async function request(method: string, params: unknown) {
-    const reply = (await rpc({ jsonrpc: '2.0', id: ++requestId, method, params })) as {
-      result: unknown
-    }
-    assert.ok(reply.result)
-    return reply.result
-  }
-  await request('initialize', {
-    protocolVersion: '2025-03-26',
-    clientInfo: { name: 'test', version: '1' },
-    capabilities: {
-      extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } }
-    }
-  })
-  await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })
-  const initial = await request('tools/call', {
-    name: 'harness_open_monitor',
-    arguments: { task_id }
-  })
-  assert.doesNotMatch(JSON.stringify(initial), /MOCKSECRET/)
+type ToolCall = { protocolVersion: string; name: string; arguments: Record<string, string> }
+export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promise<unknown>) {
   const elements: Record<string, Element> = {}
   class Element {
     children: Element[] = []
@@ -36,6 +15,7 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     classList = { add() {} }
     dataset: Record<string, string> = {}
     textContent = ''
+    hidden = false
     open = false
     disabled = false
     onclick: (event?: Event) => void = () => {}
@@ -92,11 +72,9 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
   type Message = {
     method: string
     id: number
-    params: { protocolVersion: string; name: string; arguments: Record<string, string> }
+    params: ToolCall
   }
   let receive!: (event: unknown) => void
-  let denied = ''
-  const calls: string[] = []
   const send = (message: object) =>
     receive({ source: parent, data: { jsonrpc: '2.0', ...message } })
   const parent = {
@@ -116,26 +94,7 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
       if (msg.method === 'ui/notifications/initialized')
         setImmediate(() => send({ method: 'ui/notifications/tool-result', params: initial }))
       if (msg.method === 'tools/call') {
-        if (denied) {
-          send({
-            id: msg.id,
-            result: { isError: true, content: [{ type: 'text', text: denied }] }
-          })
-          return
-        }
-        calls.push(msg.params.name)
-        if (msg.params.name === 'harness_worktrees') {
-          assert.equal(msg.params.arguments.action, 'remove')
-          assert.equal(msg.params.arguments.worktree_id, id)
-          if (calls.length === 1) {
-            assert.equal(msg.params.arguments.dry_run, true)
-            assert.equal(msg.params.arguments.force, undefined)
-          } else {
-            assert.equal(msg.params.arguments.force, dirty ? true : undefined)
-            if (dirty) assert.match(msg.params.arguments.confirm_token, /^[a-f0-9]{64}$/)
-          }
-        }
-        void request('tools/call', msg.params).then((result) => send({ id: msg.id, result }))
+        void call(msg.params).then((result) => send({ id: msg.id, result }))
       }
     }
   }
@@ -186,6 +145,51 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     while (!elements.main.text.includes(label) && Date.now() < until) await delay(15)
     assert.ok(elements.main.text.includes(label), elements['#notice'].textContent)
   }
+  return { elements, tabs, send, wait }
+}
+
+export async function monitorCleanup(runner: Runner, task_id: string, id: string, dirty = true) {
+  const rpc = createProtocol(runner)
+  let requestId = 0
+  async function request(method: string, params: unknown) {
+    const reply = (await rpc({ jsonrpc: '2.0', id: ++requestId, method, params })) as {
+      result: unknown
+    }
+    assert.ok(reply.result)
+    return reply.result
+  }
+  await request('initialize', {
+    protocolVersion: '2025-03-26',
+    clientInfo: { name: 'test', version: '1' },
+    capabilities: {
+      extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } }
+    }
+  })
+  await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })
+  const initial = await request('tools/call', {
+    name: 'harness_open_monitor',
+    arguments: { task_id }
+  })
+  assert.doesNotMatch(JSON.stringify(initial), /MOCKSECRET/)
+  let denied = ''
+  const calls: string[] = []
+  const { elements, tabs, send, wait } = mountMonitor(initial, async (params) => {
+    if (denied) return { isError: true, content: [{ type: 'text', text: denied }] }
+    calls.push(params.name)
+    if (params.name === 'harness_worktrees') {
+      assert.equal(params.arguments.action, 'remove')
+      assert.equal(params.arguments.worktree_id, id)
+      if (calls.length === 1) {
+        assert.equal(params.arguments.dry_run, true)
+        assert.equal(params.arguments.force, undefined)
+      } else {
+        assert.equal(params.arguments.force, dirty ? true : undefined)
+        if (dirty) assert.match(params.arguments.confirm_token, /^[a-f0-9]{64}$/)
+      }
+    }
+
+    return request('tools/call', params)
+  })
   if (runner.readOnly) {
     await wait('当前服务为只读模式')
     assert.match(elements.main.text, /Worktree · 已保留/)

@@ -36,9 +36,17 @@ function theme(ctx?: Partial<McpUiHostContext>) {
   if (ctx?.theme) applyDocumentTheme(ctx.theme)
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables)
 }
+function mismatchedVersion() {
+  const version = data?.serverVersion
+  return version && version !== appVersion ? version : undefined
+}
 function message(text = '') {
-  notice.hidden = !text
-  notice.textContent = text
+  const version = mismatchedVersion()
+  const warning = version
+    ? `当前看板版本（${appVersion}）与后台 MCP 服务版本（${version}）不一致，请在宿主中重载 MCP 服务或重新打开看板。`
+    : ''
+  notice.textContent = [text, warning].filter(Boolean).join(' ')
+  notice.hidden = !notice.textContent
 }
 function fail(error: unknown) {
   message(error instanceof Error ? error.message : '请求失败，请手动刷新。')
@@ -56,7 +64,7 @@ function schedule() {
         : '空闲 · 每 30 秒更新'
   status.textContent = [
     state,
-    '服务 ' + (data?.serverVersion ?? '—'),
+    `服务 ${data?.serverVersion ?? '—'}` + (mismatchedVersion() ? `（看板 ${appVersion}）` : ''),
     data ? (data.readOnly ? '只读' : '完整') : '模式待确认',
     connected && !stopped ? '已连接' : '未连接',
     '最近成功刷新 ' + (lastUpdate || '—'),
@@ -186,6 +194,7 @@ function accept(value: unknown) {
   data = result
   lastUpdate = new Date().toLocaleTimeString()
   render()
+  message()
 }
 async function call(name: string, args: Record<string, unknown>) {
   const result = await app.callServerTool({ name, arguments: args })
@@ -273,7 +282,6 @@ app.ontoolresult = (result) => {
   try {
     initial(result.structuredContent)
     accept(result.structuredContent)
-    message()
   } catch (error) {
     fail(error)
   }

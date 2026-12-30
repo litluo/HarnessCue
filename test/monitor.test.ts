@@ -1,12 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { env } from './worktree-fixture.ts'
-import { monitorCleanup } from './worktree-host.ts'
+import { pathToFileURL } from 'node:url'
+import { mountMonitor, monitorCleanup } from './worktree-host.ts'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
-import { readMonitor } from '../src/mcp/resources.ts'
+import { createMonitorReader, readMonitor } from '../src/mcp/resources.ts'
 import {
   existsSync,
   readFileSync,
@@ -22,7 +23,7 @@ import {
 import { join } from 'node:path'
 import { harnessAdapter, harnessAdapters } from '../src/adapters/registry.ts'
 import type { Harness } from '../src/contracts/agents.ts'
-import { monitorUri, type Task } from '../src/contracts/tools.ts'
+import { appVersion, monitorUri, type Task } from '../src/contracts/tools.ts'
 import { createProtocol } from '../src/mcp/protocol.ts'
 import { Runner } from '../src/runner/index.ts'
 import { Storage } from '../src/storage/index.ts'
@@ -720,4 +721,103 @@ test('app-only ordering persists across restart and resets without changing harn
   } finally {
     await peer.close()
   }
+})
+
+test('built-in monitor pins the first successful HTML and bypasses it for overrides and injected opens', async (t) => {
+  const { root } = setup(t)
+  const previous = process.env.HARNESSCUE_APP_HTML
+  delete process.env.HARNESSCUE_APP_HTML
+  t.after(() => {
+    if (previous === undefined) delete process.env.HARNESSCUE_APP_HTML
+    else process.env.HARNESSCUE_APP_HTML = previous
+  })
+  const file = join(root, 'monitor.html')
+  const reader = () => createMonitorReader(pathToFileURL(file))
+  const lazy = reader()
+  await lazy.preloadMonitor()
+  await assert.rejects(lazy.readMonitor(), { code: 'ENOENT' })
+  writeFileSync(file, 'initial')
+  const startup = reader()
+  await startup.preloadMonitor()
+  const first = await lazy.readMonitor()
+  first.contents[0].text = 'changed by caller'
+  first.contents[0]._meta.ui.prefersBorder = true
+  writeFileSync(file, 'upgraded')
+  for (const r of [startup, lazy]) {
+    const [item] = (await r.readMonitor()).contents
+    assert.equal(item.text, 'initial')
+    assert.equal(item._meta.ui.prefersBorder, false)
+    assert.equal(
+      (await r.readMonitor((path, flags) => open(path, flags))).contents[0].text,
+      'upgraded'
+    )
+    assert.equal((await r.readMonitor()).contents[0].text, 'initial')
+  }
+  process.env.HARNESSCUE_APP_HTML = file
+  const overridden = reader()
+  await overridden.preloadMonitor()
+  for (const version of ['override-1', 'override-2']) {
+    writeFileSync(file, version)
+    assert.equal((await startup.readMonitor()).contents[0].text, version)
+  }
+  delete process.env.HARNESSCUE_APP_HTML
+  assert.equal((await overridden.readMonitor()).contents[0].text, 'override-2')
+  assert.equal((await startup.readMonitor()).contents[0].text, 'initial')
+})
+
+test('built monitor keeps version guidance through refresh and errors and clears it on recovery', async () => {
+  const snapshot = (serverVersion?: string) => ({
+    content: [],
+    structuredContent: {
+      serverVersion,
+      tasks: [],
+      harnesses: [],
+      sessions: [],
+      worktrees: [],
+      truncated: false
+    }
+  })
+  const old = '0.2.0-rc.3'
+  const warning = `当前看板版本（${appVersion}）与后台 MCP 服务版本（${old}）不一致，请在宿主中重载 MCP 服务或重新打开看板。`
+  const error = 'calling "tools/call": Invalid params'
+  let response: unknown = snapshot(old)
+  const { elements, wait } = mountMonitor(snapshot(appVersion), async (params) => {
+    assert.equal(params.name, 'harness_app_snapshot')
+    return response
+  })
+  await wait('暂无任务')
+  const status = elements['#status'],
+    notice = elements['#notice'],
+    refresh = elements['#refresh']
+  const settled = async () => {
+    const deadline = Date.now() + 3000
+    while (refresh.disabled && Date.now() < deadline) await delay(10)
+    assert.ok(!refresh.disabled)
+  }
+  await settled()
+  assert.ok(notice.hidden)
+  assert.doesNotMatch(status.text, /（看板/)
+  refresh.onclick()
+  await settled()
+  assert.ok(status.text.includes('服务 ' + old + '（看板 ' + appVersion + '）'))
+  assert.equal(notice.textContent, warning)
+  assert.ok(!notice.hidden)
+  response = { isError: true, content: [{ type: 'text', text: error }] }
+  refresh.onclick()
+  assert.equal(notice.textContent, warning)
+  await settled()
+  assert.ok(notice.textContent.includes(error))
+  assert.ok(notice.textContent.includes(warning))
+  for (const version of [old, undefined, appVersion]) {
+    response = snapshot(version)
+    refresh.onclick()
+    assert.equal(notice.textContent, version === appVersion ? '' : warning)
+    await settled()
+    assert.equal(notice.textContent, version === old ? warning : '')
+    assert.equal(notice.hidden, version !== old)
+  }
+  response = { isError: true, content: [{ type: 'text', text: error }] }
+  refresh.onclick()
+  await settled()
+  assert.equal(notice.textContent, error)
 })

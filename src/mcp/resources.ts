@@ -20,12 +20,7 @@ async function checkPath(path: string) {
   if ((await realpath(path)) !== path) throw new Error('Redirected monitor path')
 }
 
-export async function readMonitor(openFile = open) {
-  const override = process.env.HARNESSCUE_APP_HTML
-  const path =
-    override === undefined
-      ? new URL('../ui/monitor.generated.html', import.meta.url)
-      : resolve(override)
+async function readHtml(path: string | URL, openFile: typeof open) {
   if (typeof path === 'string') await checkPath(path)
   const before = await lstat(path, { bigint: true })
   if (!before.isFile() || !before.size || before.size >= maxBytes)
@@ -60,9 +55,42 @@ export async function readMonitor(openFile = open) {
         throw new Error('Monitor replaced')
     }
     if (offset !== size || !text.trim()) throw new Error('Invalid monitor HTML')
-    const { uri, mimeType, _meta } = monitorResource
-    return { contents: [{ uri, mimeType, text, _meta }] }
+    return text
   } finally {
     await file.close()
   }
 }
+
+// Share concurrent built-in reads, but never pin a failed read or an override.
+export function createMonitorReader(builtin: URL) {
+  let cached: Promise<string> | undefined
+  function builtinHtml() {
+    return (cached ??= readHtml(builtin, open).catch((error) => {
+      cached = undefined
+      throw error
+    }))
+  }
+  async function preloadMonitor() {
+    if (process.env.HARNESSCUE_APP_HTML === undefined) {
+      try {
+        await builtinHtml()
+      } catch {
+        // resources/read retries and reports -32603 if the file is still unavailable.
+      }
+    }
+  }
+  async function readMonitor(openFile = open) {
+    const override = process.env.HARNESSCUE_APP_HTML
+    const text =
+      override === undefined && openFile === open
+        ? await builtinHtml()
+        : await readHtml(override === undefined ? builtin : resolve(override), openFile)
+    const { uri, mimeType, _meta } = monitorResource
+    return { contents: [{ uri, mimeType, text, _meta: structuredClone(_meta) }] }
+  }
+  return { preloadMonitor, readMonitor }
+}
+
+export const { preloadMonitor, readMonitor } = createMonitorReader(
+  new URL('../ui/monitor.generated.html', import.meta.url)
+)
