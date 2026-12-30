@@ -36,7 +36,8 @@ if (process.platform === 'win32') {
       (m) => m[1]
     ).slice(1)
     const rpc = flags.includes('app-server') && options.env.FIXTURE_CODEX
-    const env = rpc ? { ...options.env, FIXTURE_INPUT: files[0] } : options.env
+    const env =
+      rpc || options.env.FIXTURE_TW ? { ...options.env, FIXTURE_INPUT: files[0] } : options.env
     const child = spawn(process.execPath, [fixture, ...flags], {
       ...options,
       env,
@@ -73,7 +74,10 @@ if (process.platform === 'win32') {
         offsets[i] = data.length
       }
     }
-    const timer = rpc || options.env.FIXTURE_STREAM ? setInterval(pump, 15) : undefined
+    const timer =
+      rpc || options.env.FIXTURE_TW || options.env.FIXTURE_STREAM
+        ? setInterval(pump, 15)
+        : undefined
     child.prependOnceListener('close', () => {
       clearInterval(timer)
       pump()

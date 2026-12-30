@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
 import { availableTools } from '../mcp/schema.ts'
 import { appVersion } from '../contracts/tools.ts'
-import type { HarnessId } from '../contracts/agents.ts'
+type ClientId = 'codex' | 'claude' | 'antigravity' | 'dsh' | 'copilot'
 
 type Snippet = { instructions: string; files: Record<string, string>; command?: string }
 const json = (object: unknown) => JSON.stringify(object, null, 2)
@@ -17,10 +17,10 @@ export function snippets(
   cli = fileURLToPath(new URL('../cli.ts', import.meta.url)),
   node = process.execPath,
   readOnly = false
-): Record<HarnessId, Snippet> {
+): Record<ClientId, Snippet> {
   const server = { command: node, args: readOnly ? [cli, '--read-only'] : [cli] }
   const servers = json({ mcpServers: { harnesscue: server } })
-  const result: Record<HarnessId, Snippet> = {
+  const result: Record<ClientId, Snippet> = {
     antigravity: {
       instructions: '将两个文件保存到同一 harnesscue 插件目录，检查后从上级目录安装。',
       files: {

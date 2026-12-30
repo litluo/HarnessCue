@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-29
+> 更新：2026-12-30
 > 关联：[产品概览与边界](../requirements/overview.md)、[演进定位与后续规划](roadmap.md)
 > 工作状态：待审阅
 
@@ -25,7 +25,7 @@ src/
 ├── cli.ts                  # CLI 入口（stdio MCP 服务、--doctor 诊断、配置片段生成）
 ├── config/                 # 客户端配置生成与只读注册诊断
 ├── contracts/              # Harness 能力、工具入参/出参、任务与会话类型契约
-├── adapters/               # 5 家 Harness 适配器（codex / claude / dsh / antigravity / copilot）
+├── adapters/               # Harness 适配器（含可选的 tokenworks）
 │   ├── registry.ts         # 适配器注册表
 │   ├── types.ts            # 统一 HarnessAdapter 接口与能力声明
 │   ├── shared.ts           # 共用环境与输出解析辅助
@@ -48,6 +48,10 @@ test/                       # 单元测试与统一 Adapter 契约测试集（Co
 MCP Schema 将异步写入限定为显式 `mode: "write"` 和 `cwd`。Runner 统一解析 `harness_ask` 和 `harness_start` 的默认模式，保留参数是否省略的信息。显式 `read` 需要授权才可降级，隐式 `read` 默认兼容降级。任务记录和启动回执共享实际模式与告警。
 
 `--doctor --client` 仅读取本机配置、检查文件和看板资源，不启动注册命令。看板快照携带 `serverVersion`。宿主未声明 Apps 能力时仅返回文本诊断，已连接但快照工具未获授权时由看板提示白名单设置。
+
+适配器通过 `optional` 声明按需可见。全量探测与 Runner 汇总共用可见性判断，保留单入口缓存和显式查询结果。MCP 工具目标枚举来自 `harnessNames`，客户端模板单独使用 `ClientId`。
+
+词元工坊复用 DSH 的入口验证、工作区环境检查、隔离补丁、事件解析和会话协议。离线目录探针使用临时 `DSH_HOME` 与 `tw` profile。执行时只复制指定认证和配置缓存，禁用桌面外联插件，保留配置引导所需的桌面服务。`stdinReady` 在匹配 stdout 完整行或达到兜底时间后仅发送一次输入，取消或提前退出时清除定时器。
 
 ### 2. 双层防递归隔离
 

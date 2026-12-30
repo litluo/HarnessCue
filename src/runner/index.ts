@@ -1,3 +1,4 @@
+import { safeTempRoot } from './scratch.ts'
 import { CodexPool } from './codex-pool.ts'
 import { join } from 'node:path'
 import { GitStopped } from './worktree-git.ts'
@@ -8,7 +9,7 @@ import { harnessAdapter, harnessAdapters } from '../adapters/registry.ts'
 import { containsPath, DomainError } from '../adapters/utils.ts'
 import { boundedTasks, safeTask } from '../storage/tasks.ts'
 import { bounded, sanitizeActivityText } from '../adapters/redaction.ts'
-import { harnessInventory } from '../harnesses/index.ts'
+import { visibleHarness, harnessInventory } from '../harnesses/index.ts'
 import { isEffortId, isModelId } from '../harnesses/models.ts'
 import type { HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
@@ -93,7 +94,8 @@ export class Runner {
   }
   async list({ harness, refresh }: Inputs['harness_list'] = {}, signal?: AbortSignal) {
     const scans = harness ? [this.scans.get(harness)!] : [...this.scans.values()]
-    return (await Promise.all(scans.map((scan) => scan(refresh, signal)))).flat()
+    const rows = (await Promise.all(scans.map((scan) => scan(refresh, signal)))).flat()
+    return harness ? rows : rows.filter(visibleHarness)
   }
   private writeBlockReason(cwd: string, taskId?: string) {
     for (const [blocked, reason] of this.blockedWrites) {
@@ -346,7 +348,14 @@ export class Runner {
       if (task.effective_mode === 'read')
         harnessAdapter(task.harness).preflightRead?.(task.cwd, task.cwd)
       const scan = this.scans.get(task.harness)!
-      const [entry] = await scan(false, controller.signal)
+      const extraRoots = harnessAdapter(task.harness).protectedTempRoots?.()
+      const probeRoot = extraRoots
+        ? await safeTempRoot([
+            ...extraRoots,
+            ...(task.worktree ? [task.worktree.repo_root, task.worktree.worktree_path] : [task.cwd])
+          ])
+        : undefined
+      const [entry] = await scan(false, controller.signal, probeRoot)
       controller.signal.throwIfAborted()
       const [catalog] =
         task.effective_mode === 'text'

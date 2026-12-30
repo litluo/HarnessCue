@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-29
+> 更新：2026-12-30
 > 关联：[文档导航](../README.md)、[技术栈与架构](../development/architecture.md)、[演进定位与后续规划](../development/roadmap.md)
 > 工作状态：已审阅
 
@@ -22,7 +22,7 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 
 | 工具名 | 性质 | 职责 |
 | --- | --- | --- |
-| `harness_list` | 只读 | 探测并返回本机已就绪的 Harness、版本、可用模型列表与支持的思考强度档位。 |
+| `harness_list` | 只读 | 探测并返回本机可见的 Harness、版本、可用模型列表与支持的思考强度档位。 |
 | `harness_ask` | 只读同步 | 在受控只读模式（`workspace-read` 或隔离 `text`）下发起代码审阅、架构分析或问答，禁止修改工作区文件。 |
 | `harness_run` | 写入同步 | 在指定目录（或可选临时 Worktree）同步执行有副作用的开发任务，返回结果、耗时与 Token 统计。仅 Worktree 模式附带差异摘要，原地模式不计算差异。 |
 | `harness_start` | 异步 | 在后台异步启动长耗时任务并立即返回 `task_id`、`requested_mode`、`effective_mode`，支持一次并行派发多个不同 Harness。 |
@@ -38,6 +38,8 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 - 完整和只读服务均按目录是否提供为 `harness_ask` 和 `harness_start` 选择 `read` 或 `text`。异步写入必须显式指定 `write` 和有效目录。
 - 目标不支持工作区只读时，显式 `read` 只有传入 `allow_fallback: true` 才可降级。省略模式并提供目录时，除显式禁止外保留降级。所有降级均在任务与回执中标注 `degraded` 和 `warning`。
 - `harness_status` 仅单查支持 `reply_offset` 或 `reply_length`，返回脱敏后分段、总字符数和是否还有后续内容。总响应预算为 512 KiB。
+- 全量探测隐藏自动模式下缺失且无配置错误的可选入口。显式单查始终返回结果。看板与文本摘要只统计可见入口。
+- 词元工坊（`tokenworks`）作为可选委派目标，使用独立数据与临时配置，支持纯文本、目录只读、写入、Worktree、会话续接和用量回报。
 - 五种客户端均可生成配置和只读诊断。看板显示服务版本、权限模式与刷新状态。能力声明缺失和私有工具未授权应分别提供排查步骤。
 
 ## 运行与安全边界

@@ -267,7 +267,7 @@ test('one public monitor, private snapshot, selected task and redacted, bounded 
     assert.deepEqual(JSON.parse(snapshot.content[0].text), snapshot.structuredContent)
     const view = snapshot.structuredContent
     assert.equal(view.tasks.length, 2)
-    assert.equal(view.harnesses.length, 5)
+    assert.equal(view.harnesses.length, harnessAdapters.length)
     assert.equal(view.sessions.length, 1)
     assert.equal(view.detail.task_id, '0')
     assert.equal(view.detail.activity[0].detail, 'useful step')
@@ -369,7 +369,7 @@ for (const version of ['2024-11-05', '2025-03-26'])
           /未声明 MCP Apps UI.*io.modelcontextprotocol.*text\/html;profile=mcp-app.*enable_mcp_apps/
         )
         assert.match(summary, /运行中 1.*排队中 1.*会话 1/)
-        assert.match(summary, /就绪 Harness 5/)
+        assert.match(summary, /就绪 Harness 6\/6/)
         assert.doesNotMatch(summary, /已打开|MOCKSECRET/)
       }
     } finally {
@@ -412,7 +412,7 @@ test('all seven legacy tools return redacted JSON text only and bound large resp
         preference: { mode: 'custom', customPath: secret },
         reasoning: { [secret]: { levels: [secret], defaultLevel: secret } }
       }))
-    assert.equal((await standard('list', {})).harnesses.length, 5)
+    assert.equal((await standard('list', {})).harnesses.length, harnessAdapters.length)
     const base = {
       harness: 'claude',
       cwd,

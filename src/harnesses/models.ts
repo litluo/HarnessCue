@@ -5,7 +5,7 @@ import { join } from 'node:path'
 const modelFileLimit = 8 * 1024 * 1024
 const readFlags =
   process.platform !== 'win32' && typeof constants.O_NONBLOCK === 'number'
-    ? constants.O_RDONLY | constants.O_NONBLOCK
+    ? constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0)
     : 'r'
 
 export function isModelId(value: unknown): value is string {
@@ -23,6 +23,15 @@ export function record(value: unknown): Record<string, unknown> {
 }
 
 export async function readModelFile(root: string, relative: string) {
+  const bytes = await readLocalBytes(root, relative)
+  if (!bytes) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+export async function readLocalBytes(root: string, relative: string) {
   try {
     const path = join(await realpath(root), relative)
     const before = await lstat(path)
@@ -31,7 +40,13 @@ export async function readModelFile(root: string, relative: string) {
     const file = await open(path, readFlags)
     try {
       const info = await file.stat()
-      if (!info.isFile() || info.size > modelFileLimit) return null
+      if (
+        !info.isFile() ||
+        info.dev !== before.dev ||
+        info.ino !== before.ino ||
+        info.size > modelFileLimit
+      )
+        return null
       const bytes = Buffer.alloc(info.size + 1)
       let length = 0
       while (length < bytes.length) {
@@ -40,7 +55,7 @@ export async function readModelFile(root: string, relative: string) {
         length += bytesRead
       }
       if (length !== info.size) return null
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
+      return bytes.subarray(0, length)
     } finally {
       await file.close()
     }

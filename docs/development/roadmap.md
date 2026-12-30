@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-29
+> 更新：2026-12-30
 > 关联：[产品概览与边界](../requirements/overview.md)、[技术栈与架构](architecture.md)
 > 工作状态：已审阅
 
@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.3` 契约安全与接入体验收口）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.4` 按需发现与衍生 Harness 适配）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -51,12 +51,17 @@
 - 覆盖跨进程异常退出恢复、终态补写告警及停机应急记录。明确状态查询的 100 项边界。
 - 将 `node scripts/build-ui.ts --check` 纳入发布前检查，防止看板源码与 HTML 产物漂移。
 
-### `v0.2.0-rc.3` 契约安全、接入诊断与跨平台 CI（进行中）
+### `v0.2.0-rc.3` 契约安全、接入诊断与跨平台 CI（已完成）
 
 - 接入 Biome 统一源码排版与格式门禁（独立前置提交，运行期零新增依赖）。
 - 契约与安全收口：只读降级显式控制（`allow_fallback`，默认拒绝静默降级）与 `harness_start` 透明回执；`harness_start` 完整模式下取消隐式默认 `write`（统一默认 `read`/`text`，写入须显式声明）；Worktree 摘要区分未提交改动与相对基线新增提交，看板清理改为先安全预检、有未保存成果时再二次强制确认；`harness_status` 单任务查询支持 `reply_offset` / `reply_length` 分段取回完整长回复。
 - 首次接入与看板诊断：细化 MCP Apps 能力协商降级说明、`harness_app_snapshot` 白名单拒绝对话提示、看板连接/版本/刷新状态条、完整 `--print-config` 模板与生效步骤、新增 `--doctor --client <目标>` 客户端注册诊断及 Windows 沙箱归因提示。
-- 新增 Windows / Ubuntu / macOS 三端 GitHub Actions CI（`pnpm check` + `pnpm test`），为 `v0.2.0` 正式版做好跨平台与实战验证准备。
+- 新增 Windows / Ubuntu / macOS 三端 GitHub Actions CI（`pnpm check` + `pnpm test`），三平台已验证全绿。
+
+### `v0.2.0-rc.4` 按需可见 Harness 机制与词元工坊适配（进行中）
+
+- 引入通用的按需可见（`optional`）Harness 机制：默认隐藏未安装的可选衍生 Harness，仅在探测到本机安装或显式配置入口时出现在 `harness_list`、看板与 `--doctor` 中。
+- 复用 DSH 适配器底层能力，新增可选的词元工坊（`tokenworks`）适配器：隔离数据目录与配置覆盖、异步就绪等待防 `NOT_READY` 竞态、离线目录解析模型与思考强度，完整支持 `text` / `read` / `write` / `worktree` / 会话复用。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 

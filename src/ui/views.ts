@@ -227,7 +227,11 @@ export function tasks(
 
 export function harnesses(data: Snapshot, scan: () => void) {
   const section = viewSection(data)
-  const title = row(el('h2', '', '本机入口'), button('刷新扫描', scan))
+  const ready = data.harnesses.filter((h) => h.status === 'ready').length
+  const title = row(
+    el('h2', '', '本机入口 · 就绪 ' + ready + '/' + data.harnesses.length),
+    button('刷新扫描', scan)
+  )
   title.classList.add('tools')
   section.append(title)
   for (const h of data.harnesses) {

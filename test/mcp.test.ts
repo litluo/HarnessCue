@@ -93,7 +93,7 @@ for (const mode of ['default', 'flag', 'env', 'failure'])
     env(t, 'HARNESSCUE_READ_ONLY', mode === 'env' ? '1' : '0')
     const { root, cwd } = setup(t)
     // Keep the full monitor scan offline on developer machines.
-    for (const name of ['CODEX', 'DSH', 'ANTIGRAVITY', 'COPILOT']) {
+    for (const name of ['CODEX', 'DSH', 'ANTIGRAVITY', 'COPILOT', 'TOKENWORKS']) {
       const key = 'HARNESSCUE_ENTRY_' + name,
         old = process.env[key]
       process.env[key] = root + '/missing-' + name
@@ -246,7 +246,12 @@ for (const mode of ['default', 'flag', 'env', 'failure'])
       const opened = (await request('tools/call', { name: 'harness_open_monitor', arguments: {} }))
         .result
       assert.equal(opened.structuredContent.tab, 'tasks')
-      assert.equal(opened.structuredContent.harnesses.length, 5)
+      assert.equal(opened.structuredContent.harnesses.length, 6)
+      assert.ok(
+        opened.structuredContent.harnesses.some(
+          (h: { id: string; status: string }) => h.id === 'tokenworks' && h.status === 'missing'
+        )
+      )
       const snapshot = await call('app_snapshot', { task_id: ask.task_id })
       assert.equal(snapshot.detail.task_id, ask.task_id)
       assert.equal(snapshot.sessions.length, 1)

@@ -44,15 +44,19 @@ async function isolate(dir: string, owner: string) {
   return isolated
 }
 
+export async function safeTempRoot(workspace: string | readonly string[] = []) {
+  const root = await realpath(tmpdir())
+  const roots = typeof workspace === 'string' ? [workspace] : workspace
+  if (roots.some((path) => containsPath(path, root)))
+    throw new DomainError('临时目录位于主仓或工作区内，无法隔离调用。')
+  return root
+}
 export async function scratch(
   workspace: string | readonly string[],
   key?: string,
   ops = { writeFile, rm }
 ) {
-  const root = await realpath(tmpdir())
-  const protectedRoots = typeof workspace === 'string' ? [workspace] : workspace
-  if (protectedRoots.some((path) => containsPath(path, root)))
-    throw new DomainError('临时目录位于主仓或工作区内，无法隔离调用。')
+  const root = await safeTempRoot(workspace)
   const dir = key
     ? join(root, 'harnesscue-' + createHash('sha256').update(key).digest('hex'))
     : await mkdtemp(join(root, 'harnesscue-'))

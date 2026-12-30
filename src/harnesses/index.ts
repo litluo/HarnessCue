@@ -32,6 +32,7 @@ import type {
 type Preferences = Partial<Record<HarnessId, HarnessEntryPreference>>
 type FileProbe = { realPath: string; executable: boolean }
 export type HarnessScanOptions = Partial<DiscoveryEnvironment> & {
+  probeRoot?: string
   id?: HarnessId
   file?: (path: string, signal?: AbortSignal) => Promise<FileProbe | null>
 }
@@ -171,19 +172,23 @@ export function runProbeProcess(
 function discovery(options: HarnessScanOptions = {}): DiscoveryEnvironment {
   const { env = process.env, platform = process.platform, home = homedir(), signal } = options
   const childEnv = agentEnvironment(env)
-  // Discovery is never a delegation entry point.
-  childEnv.HARNESSCUE_DEPTH = '0'
-  childEnv.HARNESSCUE_MAX_DEPTH = '0'
   return {
     env,
     platform,
     home,
     signal,
-    async run(path, flags, timeout) {
+    async run(path, flags, timeout, _signal, overrides) {
       signal?.throwIfAborted()
+      // Probe overrides cannot weaken the delegation fence or restore inherited grants.
+      const probeEnv = {
+        ...childEnv,
+        ...(overrides ? agentEnvironment(overrides) : {}),
+        HARNESSCUE_DEPTH: '0',
+        HARNESSCUE_MAX_DEPTH: '0'
+      }
       const output = await (options.run
-        ? options.run(path, flags, timeout, signal)
-        : runProbe(path, flags, timeout, platform, childEnv, signal))
+        ? options.run(path, flags, timeout, signal, overrides)
+        : runProbe(path, flags, timeout, platform, probeEnv, signal))
       signal?.throwIfAborted()
       return output
     }
@@ -222,7 +227,8 @@ async function probe(
   adapter: HarnessAdapter,
   preference: HarnessEntryPreference,
   env: DiscoveryEnvironment,
-  file: typeof probeFile
+  file: typeof probeFile,
+  probeRoot?: string
 ): Promise<Harness> {
   const { mode, customPath } = preference
   const { signal } = env
@@ -280,7 +286,8 @@ async function probe(
   const helpByPath = new Map<string, Promise<string>>()
   const query =
     (path: string) =>
-    (flags: string[], timeoutMs = 5000) => {
+    (flags: string[], timeoutMs = 5000, overrides?: NodeJS.ProcessEnv) => {
+      if (overrides) return env.run(path, flags, timeoutMs, signal, overrides)
       if (flags.length !== 1 || flags[0] !== '--help') return env.run(path, flags, timeoutMs)
       const help = helpByPath.get(path) ?? env.run(path, flags, timeoutMs)
       helpByPath.set(path, help)
@@ -312,7 +319,7 @@ async function probe(
       try {
         const run = query(path)
         const verification = adapter.verifyCandidate
-          ? await adapter.verifyCandidate(run, source)
+          ? await adapter.verifyCandidate(run, source, probeRoot)
           : adapter.parseVersion(await run(['--version']), source)
         if (typeof verification === 'string')
           return { ...result, status: 'ready' as const, version: verification }
@@ -331,7 +338,7 @@ async function probe(
   )
   const ready = (source: HarnessCandidate['source']) =>
     candidates.find((candidate) => candidate.source === source && candidate.status === 'ready')
-  const selected =
+  let selected =
     mode === 'auto'
       ? (ready('cli') ?? ready('desktop-bundled') ?? candidates[0])
       : mode === 'custom'
@@ -345,12 +352,28 @@ async function probe(
     preferenceError = '未发现通过验证的 Desktop 内置入口。'
 
   signal?.throwIfAborted()
-  if (!selected && env.platform === 'win32' && adapter.id !== 'codex')
+  if (!selected && !adapter.optional && env.platform === 'win32' && adapter.id !== 'codex')
     preferenceError =
       (preferenceError ?? '未发现入口。') +
       ' 请核对沙箱中的 LOCALAPPDATA 是否缺失或指向其他用户目录，并检查 PATH。'
-  const catalog =
-    selected?.status === 'ready' ? await adapter.probeCatalog(query(selected.path)) : emptyCatalog()
+  let catalog = emptyCatalog()
+  while (selected?.status === 'ready') {
+    try {
+      catalog = await adapter.probeCatalog(query(selected.path), undefined, undefined, probeRoot)
+      break
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!adapter.optional) throw error
+      selected.status = 'unverified'
+      selected.note = '可选入口配置不可用，请检查独立数据目录与模型配置。'
+      const next = mode === 'auto' ? (ready('cli') ?? ready('desktop-bundled')) : ready(mode)
+      if (!next) {
+        preferenceError = selected.note
+        break
+      }
+      selected = next
+    }
+  }
   signal?.throwIfAborted()
   const capabilities =
     adapter.id === 'copilot'
@@ -374,6 +397,14 @@ async function probe(
   }
 }
 
+export function visibleHarness(h: Harness) {
+  return (
+    !harnessAdapter(h.id).optional ||
+    h.status !== 'missing' ||
+    h.preference.mode !== 'auto' ||
+    !!h.preferenceError
+  )
+}
 export function scanHarnesses(searchPath?: string): Promise<Harness[]>
 export function scanHarnesses(
   preferences: Preferences,
@@ -392,11 +423,12 @@ export function scanHarnesses(input?: Preferences | string, options?: HarnessSca
           adapter,
           preferences[adapter.id] ?? { mode: 'auto', customPath: null },
           env,
-          options?.file ?? probeFile
+          options?.file ?? probeFile,
+          options?.probeRoot
         )
       ),
     env.signal
-  )
+  ).then((rows) => (options?.id ? rows : rows.filter(visibleHarness)))
 }
 
 function workspaceHarnesses(harnesses: Harness[], workspace: string, signal?: AbortSignal) {
@@ -416,7 +448,7 @@ function workspaceHarnesses(harnesses: Harness[], workspace: string, signal?: Ab
       } = harness
       if (harness.status !== 'ready' || !path) return harness
       const catalog = await harnessAdapter(harness.id).probeCatalog(
-        (flags, timeoutMs = 5000) => env.run(path, flags, timeoutMs),
+        (flags, timeoutMs = 5000, overrides) => env.run(path, flags, timeoutMs, signal, overrides),
         workspace,
         {
           models,
@@ -459,7 +491,11 @@ export function harnessInventory(
         preferences[id]?.customPath ?? null
       ])
     )
-  async function inventory(refresh = false, caller?: AbortSignal): Promise<Harness[]> {
+  async function inventory(
+    refresh = false,
+    caller?: AbortSignal,
+    probeRoot?: string
+  ): Promise<Harness[]> {
     signal?.throwIfAborted()
     caller?.throwIfAborted()
     const preferences = readPreferences()
@@ -471,7 +507,7 @@ export function harnessInventory(
       const controller = new AbortController()
       const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
       const promise = track(
-        scanHarnesses(preferences, { ...options, signal: combined })
+        scanHarnesses(preferences, { ...options, signal: combined, probeRoot })
           .then((result) => {
             combined.throwIfAborted()
             return (cache.snapshot = result)

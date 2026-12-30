@@ -132,9 +132,10 @@ async function invokeTurn(
       interaction
     )
   }
-  const protectedRoots = task.worktree
-    ? [task.worktree.repo_root, task.worktree.worktree_path]
-    : workspace
+  const protectedRoots = [
+    ...(task.worktree ? [task.worktree.repo_root, task.worktree.worktree_path] : [workspace]),
+    ...(adapter.protectedTempRoots?.() ?? [])
+  ]
   const warn =
     mode === 'write' && turn.blockWrite
       ? turn.blockWrite
@@ -177,7 +178,13 @@ async function invokeTurn(
     if (harness !== 'claude' && harness !== 'antigravity')
       validateEffort(catalog, identity.model ?? model, effort)
     task.model = identity.model ?? model ?? catalog.configuredModel
-    task.effort = identity.effort ?? effort ?? reasoningOptions(catalog, model).defaultLevel
+    task.effort =
+      identity.effort ??
+      effort ??
+      reasoningOptions(
+        catalog,
+        identity.model !== catalog.configuredModel ? (identity.model ?? model) : model
+      ).defaultLevel
     const binding = { mode, requestedModel: model, requestedEffort: effort, ...identity }
     const previous = first ? turn.lease?.previous : undefined
     const sameRequest =
@@ -259,7 +266,8 @@ async function invokeTurn(
       () => {
         turn.launched = true
       },
-      turn.pulse
+      turn.pulse,
+      call.stdinReady
     ).finally(turn.stopIdle)
     signal.throwIfAborted()
     task.usage = extractUsage(harness, result.stdout)

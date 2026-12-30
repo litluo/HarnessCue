@@ -3,9 +3,14 @@ import { spawn } from 'node:child_process'
 import { streamMask, createPrivateKeyMasker, type ActivityInput } from '../adapters/redaction.ts'
 import { executableCommand, stopTree } from '../adapters/shared.ts'
 import { DomainError } from '../adapters/utils.ts'
-import type { HarnessAdapter, InvocationResult } from '../adapters/types.ts'
+import type { HarnessAdapter, PreparedCall, InvocationResult } from '../adapters/types.ts'
 type Emit = (event: ActivityInput) => void
-function activityLines(adapter: HarnessAdapter, stream: 'stdout' | 'stderr', emit: Emit) {
+function activityLines(
+  adapter: HarnessAdapter,
+  stream: 'stdout' | 'stderr',
+  emit: Emit,
+  onLine?: (line: string) => void
+) {
   const structured = stream === 'stdout' && adapter.streamJson
   // Plain output is already subject to the invocation's 1 MiB limit. Scan the
   // whole line before truncating its display, even if a key marker is far in.
@@ -34,18 +39,21 @@ function activityLines(adapter: HarnessAdapter, stream: 'stdout' | 'stderr', emi
       structuredMasker?.taint()
     } else {
       const line = Buffer.concat(chunks).toString('utf8')
-      const lines = structured ? [line] : maskKeyLine(terminated ? line + '\n' : line).split('\n')
+      if (terminated) onLine?.(line)
+      const log = !structured && adapter.logPrefix ? line.replace(adapter.logPrefix, '[$1] ') : line
+      const lines = structured ? [line] : maskKeyLine(terminated ? log + '\n' : log).split('\n')
       for (const visible of lines)
-        for (const event of adapter.parseStreamLine?.(visible, stream, structuredMasker?.mask) ??
-          []) {
-          if (!structured) {
-            const key = event.label + '\0' + (event.detail ?? '')
-            if (recent.has(key)) continue
-            recent.add(key)
-            if (recent.size > 32) recent.delete(recent.values().next().value!)
+        if (!adapter.ignoreLine?.test(visible))
+          for (const event of adapter.parseStreamLine?.(visible, stream, structuredMasker?.mask) ??
+            []) {
+            if (!structured) {
+              const key = event.label + '\0' + (event.detail ?? '')
+              if (recent.has(key)) continue
+              recent.add(key)
+              if (recent.size > 32) recent.delete(recent.values().next().value!)
+            }
+            emit(event)
           }
-          emit(event)
-        }
     }
     chunks = []
     bytes = 0
@@ -71,6 +79,7 @@ function activityLines(adapter: HarnessAdapter, stream: 'stdout' | 'stderr', emi
         : maskKeyLine
             .flush()
             .split('\n')
+            .filter((line) => !adapter.ignoreLine?.test(line))
             .flatMap((line) => adapter.parseStreamLine?.(line, stream) ?? [])
       for (const event of rest) emit(event)
     }
@@ -90,7 +99,8 @@ export function invoke(
   onActivity: Emit,
   onWarning: (text: string, pid: number | undefined) => void,
   onLaunch?: () => void,
-  pulse?: () => void
+  pulse?: () => void,
+  stdinReady?: PreparedCall['stdinReady']
 ) {
   const { command, args, script } = executableCommand(path, flags)
   return new Promise<InvocationResult>((resolve, reject) => {
@@ -110,9 +120,30 @@ export function invoke(
     const output: Buffer[] = [],
       errors: Buffer[] = []
     const limit = adapter.streamJson ? 8 : 1
-    const stdout = adapter.parseStreamLine
-      ? activityLines(adapter, 'stdout', onActivity)
-      : undefined
+    let timer: NodeJS.Timeout | undefined,
+      pending = true
+    function cancelInput() {
+      pending = false
+      clearTimeout(timer)
+    }
+    function sendInput() {
+      if (!pending) return
+      cancelInput()
+      if (
+        !signal.aborted &&
+        child.exitCode === null &&
+        child.signalCode === null &&
+        child.stdin.writable
+      )
+        child.stdin.end(input, 'utf8')
+    }
+    child.once('exit', cancelInput)
+    const stdout =
+      adapter.parseStreamLine || stdinReady
+        ? activityLines(adapter, 'stdout', onActivity, (line) => {
+            if (pending && stdinReady?.pattern.test(line)) sendInput()
+          })
+        : undefined
     const stderr = adapter.parseStreamLine
       ? activityLines(adapter, 'stderr', onActivity)
       : undefined
@@ -122,6 +153,7 @@ export function invoke(
       treeStopping: Promise<void> | undefined
     function stop(reason: DomainError) {
       if (stopped) return
+      cancelInput()
       stopped = reason
       // A surviving descendant must not hold the parent open via inherited pipes.
       child.stdin.destroy()
@@ -160,26 +192,38 @@ export function invoke(
       stderr?.write(b)
     })
     child.stdin.on('error', () => {
-      /* CLI can exit before consuming stdin. */
+      if (pending && stdinReady) stop(new DomainError('Harness 输入管道已关闭，无法等待就绪。'))
     })
     child.on('error', () => {
+      cancelInput()
       stopped ??= new DomainError('无法启动 Harness，请重新扫描并检查本机安装。')
     })
     child.on('close', async (code) => {
+      cancelInput()
       signal.removeEventListener('abort', abort)
       await treeStopping
       if (stopped) reject(stopped)
       else {
         stdout?.end()
         stderr?.end()
+        function transcript(chunks: Buffer[]) {
+          const text = Buffer.concat(chunks).toString('utf8')
+          return adapter.ignoreLine
+            ? text
+                .split('\n')
+                .filter((line) => !adapter.ignoreLine!.test(line))
+                .join('\n')
+            : text
+        }
         resolve({
-          stdout: Buffer.concat(output).toString('utf8'),
-          stderr: Buffer.concat(errors).toString('utf8'),
+          stdout: transcript(output),
+          stderr: transcript(errors),
           code,
           streamJson: adapter.streamJson
         })
       }
     })
-    child.stdin.end(input, 'utf8')
+    if (stdinReady) timer = setTimeout(sendInput, stdinReady.fallbackMs)
+    else sendInput()
   })
 }

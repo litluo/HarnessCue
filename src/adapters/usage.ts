@@ -101,6 +101,7 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
           raw = message.usage
         }
         break
+      case 'tokenworks':
       case 'dsh': {
         final = event.type === 'final'
         stepEnd =
@@ -132,7 +133,8 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
     const snapshot = raw && counters(raw)
     // A counterless turn closure identifies its turn, but adds no second snapshot.
     if (!final) {
-      if (harness === 'dsh' && (stepEnd || turnEnd || snapshot)) observeTurn(turnKey)
+      if ((harness === 'dsh' || harness === 'tokenworks') && (stepEnd || turnEnd || snapshot))
+        observeTurn(turnKey)
       if (stepEnd || snapshot) observe(observeId)
     }
     if (snapshot) Object.assign(final ? totals : usage, snapshot)

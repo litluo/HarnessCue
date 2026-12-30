@@ -405,13 +405,13 @@ test('preflight failure retains a tree previously used by a completed writer', a
   }
 })
 
-test('Codex and DSH reject scratch inside the original repository before creating files', async (t) => {
+test('Codex, DSH and TokenWorks reject scratch inside the original repository before creating files', async (t) => {
   const { root, input, repo, trees } = await fixture(t)
   const temp = join(repo, 'private-temp')
   mkdirSync(temp)
   const beforeMtime = statSync(temp, { bigint: true }).mtimeNs
   for (const key of ['TEMP', 'TMP', 'TMPDIR']) env(t, key, temp)
-  for (const id of ['CODEX', 'DSH']) {
+  for (const id of ['CODEX', 'DSH', 'TOKENWORKS']) {
     env(t, 'HARNESSCUE_ENTRY_' + id, process.env.HARNESSCUE_ENTRY_CLAUDE!)
     env(t, id + '_HOME', root)
   }
@@ -428,7 +428,7 @@ test('Codex and DSH reject scratch inside the original repository before creatin
   })
   const r = new Runner()
   try {
-    for (const harness of ['codex', 'dsh'] as const) {
+    for (const harness of ['codex', 'dsh', 'tokenworks'] as const) {
       if (harness === 'dsh') process.env.FIXTURE_VERSION = 'dsh 1.2.3'
       const result = await r.start({ ...input, harness }).done
       assert.equal(result.status, 'failed')

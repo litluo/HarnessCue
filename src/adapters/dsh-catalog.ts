@@ -43,8 +43,9 @@ async function profile(root: string, name: string) {
   const entries = new Map<string, Record<string, unknown>>()
   if (!text) return entries
   try {
-    const doc = parseDocument(text)
-    if (doc.errors.length) return entries
+    const doc = parseDocument(text, { logLevel: 'silent' })
+    if (doc.errors.length || doc.warnings.some((w) => w.code !== 'TAG_RESOLVE_FAILED'))
+      return entries
     // Keep unknown tags inert while preserving keys so invalid tagged endpoints still fail closed.
     visit(doc, (_key, node) => {
       if (isNode(node) && node.tag && !standardTags.has(node.tag)) return doc.createNode(null)
@@ -409,6 +410,8 @@ function modelEfforts(
 }
 
 export {
+  profile,
+  providerId,
   profiles,
   modelSelection,
   modelEfforts,

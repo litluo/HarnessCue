@@ -1,6 +1,6 @@
 # HarnessCue
 
-> 当前版本：`v0.2.0-rc.3` · 开源协议：[Apache-2.0](LICENSE)
+> 当前版本：`v0.2.0-rc.4` · 开源协议：[Apache-2.0](LICENSE)
 
 > [!TIP]
 > **一次注册，多 Harness 协同**：在任意支持 MCP 的主力 AI 客户端中注册 HarnessCue，即可通过标准 `stdio` 协议将本机已安装的其他 AI 编程 CLI（Codex、Claude Code、DeepSeek Harness、Antigravity CLI、GitHub Copilot CLI）作为子代理唤起，支持**只读异步审阅（`--read-only`）**、**内置 MCP Apps 实时看板**与**可选非侵入式 Git Worktree 隔离**。详见[更新日志](CHANGELOG.md)。
@@ -83,6 +83,8 @@ node src/cli.ts --print-config codex --read-only
 
 Codex 只读模板包含 180 秒超时和完整工具白名单。将 `enable_mcp_apps = true` 合入已有 `[features]` 表，避免重复建表。使用工具白名单的宿主还需放行 `harness_app_snapshot`。配置后请重载 MCP 或新建会话，运行 `node src/cli.ts --doctor --client codex` 检查注册，并在客户端实测看板刷新。
 
+词元工坊是可选的委派目标。未安装且未配置时，`--doctor`、工具列表查询和看板默认隐藏该入口。用 `harness_list({"harness":"tokenworks"})` 单独排查，或设置 `HARNESSCUE_ENTRY_TOKENWORKS` 指定入口。客户端注册模板仍覆盖上表五种宿主。
+
 请先调用 `harness_list` 确认就绪入口与可用模型，再按场景调用对应工具：
 
 - **最小连通验证（同步只读问答）** — 调用 `harness_ask`：
@@ -137,6 +139,7 @@ Codex 只读模板包含 180 秒超时和完整工具白名单。将 `enable_mcp
 | --- | --- | --- | --- | --- |
 | OpenAI **Codex** | PATH / WindowsApps Desktop 内置 | 支持 | 支持 | 支持（可选实验性 `app-server` 内存无痕复用） |
 | Anthropic **Claude Code** | PATH / 本机安装 | 支持（含配置路径隔离预检） | 支持 | 支持 |
+| **词元工坊**（`tokenworks`，可选） | Windows / macOS Desktop 内置或手动指定 | 支持 | 支持 | 支持 |
 | **DeepSeek Harness**（`dsh`） | PATH / Desktop 内置 | 支持（含 `.env` 预检与隔离 `DSH_HOME`） | 支持 | 支持 |
 | **Antigravity CLI**（`agy`） | PATH / `%LOCALAPPDATA%` | 隔离纯文本 | 支持 | 支持 |
 | **GitHub Copilot CLI** | PATH（自动排除 VS Code 引导器） | 隔离纯文本 | 暂不支持（无法完整隔离外部 MCP） | 暂不支持 |
@@ -153,7 +156,7 @@ Codex 只读模板包含 180 秒超时和完整工具白名单。将 `enable_mcp
 
 | 工具名 | 默认模式 | `--read-only` | 职责说明 |
 | --- | :---: | :---: | --- |
-| `harness_list` | ✅ | ✅ | 探测并列出 5 家 Harness 的就绪状态、版本、模型目录与思考强度档位 |
+| `harness_list` | ✅ | ✅ | 探测并列出可见 Harness 的就绪状态、版本、模型目录与思考强度档位 |
 | `harness_ask` | ✅ | ✅ | 同步只读问答（有 `cwd` 默认 `read`，否则 `text`） |
 | `harness_start` | ✅ | ✅（仅 `read`/`text`） | 默认同 `harness_ask`，返回 `task_id`、`requested_mode` 和 `effective_mode`。写入须显式传 `mode: "write"` 和 `cwd` |
 | `harness_status` | ✅ | ✅ | 单查 `task_id`、批量查 `task_ids`（1–100 项）或按 `limit` 列出近期任务；`wait_ms` 最长 150 秒 |
@@ -170,7 +173,7 @@ Codex 只读模板包含 180 秒超时和完整工具白名单。将 `enable_mcp
 ### CLI 与开发脚本
 
 ```sh
-node src/cli.ts --doctor [--json]                             # 诊断本机环境与 5 家 Harness 状态
+node src/cli.ts --doctor [--json]                             # 诊断本机环境与可见 Harness 状态
 node src/cli.ts --doctor --client <目标> [--json]                # 只读检查客户端接入
 node src/cli.ts --print-config [目标|all] [--read-only] [--json] # 生成客户端注册模板
 node src/cli.ts [--read-only]                                 # 启动 stdio MCP 服务（由客户端拉起）

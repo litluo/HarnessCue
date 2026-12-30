@@ -15,7 +15,7 @@ import {
   streamSessionId,
   versionParser
 } from './shared.ts'
-import type { CallMode, HarnessAdapter } from './types.ts'
+import type { CallMode, HarnessAdapter, PreparedCall } from './types.ts'
 import {
   resetThinking,
   thinkingFields,
@@ -107,13 +107,19 @@ async function checkCheckoutEnv(workspace: string) {
   }
 }
 
-function buildCall(mode: CallMode, ephemeral: boolean, resumeSessionId?: string, patch?: string) {
+export function buildCall(
+  mode: CallMode,
+  ephemeral: boolean,
+  resumeSessionId?: string,
+  patch?: string,
+  profile = 'headless'
+) {
   const session = checkedResumeId(resumeSessionId, !ephemeral)
   return {
     scratch: mode === 'text',
     flags: [
       '--profile',
-      'headless',
+      profile,
       ...(patch ? ['--patch', posixPath(patch)] : []),
       '--json',
       '--permission-mode',
@@ -260,108 +266,7 @@ export const dsh: HarnessAdapter = {
     return buildCall('write', ephemeral, resumeSessionId)
   },
   prepareCallNeedsTempDir: true,
-  async prepareCall({ tempDir, model, effort, mode, ephemeral, workspace, resumeSessionId }) {
-    if (!tempDir) throw new DomainError('缺少 DeepSeek Harness 的隔离配置目录。')
-    const patch = join(tempDir, 'overlay.yml'),
-      call = buildCall(mode, ephemeral, resumeSessionId, patch)
-    const checkout = mode !== 'write' && !ephemeral ? await realpath(workspace) : undefined
-    const realRoot = persistentPath(checkout, home(), 'DSH_HOME')
-    const isolatedHome = join(tempDir, 'dsh-home')
-    const storageRoot = ephemeral ? tempDir : realRoot
-    const attachmentHome = ephemeral ? isolatedHome : realRoot
-    const sessions = persistentPath(checkout, join(storageRoot, 'sessions'), '会话目录')
-    const storages = persistentPath(checkout, join(storageRoot, 'storages'), '存储目录')
-    const env: NodeJS.ProcessEnv = { DSH_HOME: isolatedHome }
-    if (checkout) {
-      const attachments = join(attachmentHome, 'attachments')
-      // The native attachment store writes below attachments/v1.
-      persistentPath(checkout, join(attachments, 'v1'), '附件目录')
-      persistentPath(checkout, attachments, '附件目录')
-      // Keep the native private spill directory and pin its checked parent before DSH reads checkout .env.
-      env[process.platform === 'win32' ? 'TEMP' : 'TMPDIR'] = persistentPath(
-        checkout,
-        tmpdir(),
-        '溢出目录'
-      )
-    }
-    const { ordered, configured } = await profiles(realRoot)
-    const { routes, invalid } = providerRoutes(ordered)
-    const selection = modelSelection(model, effort, configured)
-    const invalidProvider = invalid.get(selection.provider)
-    if (invalidProvider) throw new DomainError(invalidProvider)
-    const route = routes.get(selection.provider)
-    if (
-      effort !== null ||
-      selection.reasoningEffort !== undefined ||
-      route?.reasoning !== undefined
-    ) {
-      const catalog =
-        selection.provider === dshOfficialProvider
-          ? undefined
-          : await bundledCatalog(await piAiRoot(realRoot), selection.provider, route)
-      const range = modelEfforts(selection.provider, selection.model, route, catalog)
-      if (range && !range.advisory) {
-        if (effort !== null && !range.levels.includes(effort))
-          throw new DomainError(
-            '当前 DeepSeek Harness 提供方或模型不支持所选思考强度，请在调用参数中调整后重试。'
-          )
-        if (
-          effort === null &&
-          selection.reasoningEffort !== undefined &&
-          !range.levels.includes(selection.reasoningEffort)
-        )
-          delete selection.reasoningEffort
-        if (route?.reasoning !== undefined && !range.levels.includes(route.reasoning))
-          delete route.reasoning
-      }
-    }
-    // The child loads only the bundled profile. Credentials and persistent
-    // storage get explicit paths without inheriting the user's bootstrap files.
-    await mkdir(isolatedHome, { mode: 0o700 })
-    const rows = [
-      {
-        id: 'credentials',
-        disabled: false,
-        config: { dshHome: posixPath(realRoot), watch: false }
-      },
-      { id: 'authorization', disabled: false },
-      { id: 'deepseek-account', disabled: false },
-      ...(routes.size
-        ? [{ id: 'llm-pi-ai', config: { providers: Object.fromEntries(routes) } }]
-        : []),
-      { id: 'agent-default-model', config: selection },
-      ...[
-        ...blocked,
-        ...(mode === 'write' ? [] : readOnlyBlocked),
-        ...(mode === 'text' ? textOnlyBlocked : [])
-      ].map((id) => ({ id, disabled: true })),
-      { id: 'session-persistence-jsonl', config: { root: posixPath(sessions) } },
-      { id: 'storage-json', config: { root: posixPath(storages) } },
-      { id: 'attachment-local', config: { dshHome: posixPath(attachmentHome) } },
-      ...(ephemeral
-        ? [
-            {
-              id: 'spill-local',
-              config: { root: posixPath(join(tempDir, 'spill')), cleanupPeriodDays: 0 }
-            }
-          ]
-        : [])
-    ]
-    await writeFile(patch, stringify(rows), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    // Every call using a checkout cwd can load its env files.
-    if (!call.scratch) await checkCheckoutEnv(workspace)
-    return {
-      ...call,
-      env,
-      sessionIdentity: {
-        model: selection.provider + '/' + selection.model,
-        effort: selection.reasoningEffort ?? route?.reasoning ?? null
-      },
-      resumeFlags: ephemeral
-        ? undefined
-        : (sessionId: string) => buildCall(mode, ephemeral, sessionId, patch).flags
-    }
-  },
+  prepareCall: prepareDsh,
   streamJson: true,
   extractSessionId: ({ stdout }) =>
     streamSessionId(stdout, (event) => (event.type === 'session' ? event.sessionId : undefined)),
@@ -444,4 +349,123 @@ export const dsh: HarnessAdapter = {
     }
   },
   parseReply: parseReply((stdout) => completedReply('dsh', stdout))
+}
+
+type Preparation = Parameters<NonNullable<HarnessAdapter['prepareCall']>>[0]
+export async function prepareDsh(
+  { tempDir, model, effort, mode, ephemeral, workspace, resumeSessionId }: Preparation,
+  variant?: {
+    root: string
+    profile: string
+    blocked: string[]
+    service: string
+    settings: Awaited<ReturnType<typeof profiles>>
+    initialize: (home: string) => Promise<void>
+  }
+): Promise<PreparedCall> {
+  if (!tempDir) throw new DomainError('缺少 DeepSeek Harness 的隔离配置目录。')
+  const patch = join(tempDir, 'overlay.yml'),
+    call = buildCall(mode, ephemeral, resumeSessionId, patch, variant?.profile)
+  const checkout = mode !== 'write' && !ephemeral ? await realpath(workspace) : undefined
+  const realRoot = persistentPath(
+    checkout,
+    variant?.root ?? home(),
+    variant ? 'TOKENWORKS_HOME' : 'DSH_HOME'
+  )
+  const isolatedHome = join(tempDir, 'dsh-home')
+  const storageRoot = ephemeral ? tempDir : realRoot
+  const attachmentHome = ephemeral ? isolatedHome : realRoot
+  const sessions = persistentPath(checkout, join(storageRoot, 'sessions'), '会话目录')
+  const storages = persistentPath(checkout, join(storageRoot, 'storages'), '存储目录')
+  const env: NodeJS.ProcessEnv = { DSH_HOME: isolatedHome }
+  if (checkout) {
+    const attachments = join(attachmentHome, 'attachments')
+    // The native attachment store writes below attachments/v1.
+    persistentPath(checkout, join(attachments, 'v1'), '附件目录')
+    persistentPath(checkout, attachments, '附件目录')
+    // Keep the native private spill directory and pin its checked parent before DSH reads checkout .env.
+    env[process.platform === 'win32' ? 'TEMP' : 'TMPDIR'] = persistentPath(
+      checkout,
+      tmpdir(),
+      '溢出目录'
+    )
+  }
+  const { ordered, configured } = variant?.settings ?? (await profiles(realRoot))
+  const { routes, invalid } = providerRoutes(ordered)
+  const selection = modelSelection(model, effort, configured)
+  const invalidProvider = invalid.get(selection.provider)
+  if (invalidProvider) throw new DomainError(invalidProvider)
+  const route = routes.get(selection.provider)
+  if (
+    !variant &&
+    (effort !== null || selection.reasoningEffort !== undefined || route?.reasoning !== undefined)
+  ) {
+    const catalog =
+      selection.provider === dshOfficialProvider
+        ? undefined
+        : await bundledCatalog(await piAiRoot(realRoot), selection.provider, route)
+    const range = modelEfforts(selection.provider, selection.model, route, catalog)
+    if (range && !range.advisory) {
+      if (effort !== null && !range.levels.includes(effort))
+        throw new DomainError(
+          '当前 DeepSeek Harness 提供方或模型不支持所选思考强度，请在调用参数中调整后重试。'
+        )
+      if (
+        effort === null &&
+        selection.reasoningEffort !== undefined &&
+        !range.levels.includes(selection.reasoningEffort)
+      )
+        delete selection.reasoningEffort
+      if (route?.reasoning !== undefined && !range.levels.includes(route.reasoning))
+        delete route.reasoning
+    }
+  }
+  // The child loads only the bundled profile. Credentials and persistent
+  // storage get explicit paths without inheriting the user's bootstrap files.
+  await mkdir(isolatedHome, { mode: 0o700 })
+  await variant?.initialize(isolatedHome)
+  const rows = [
+    {
+      id: 'credentials',
+      disabled: false,
+      config: { dshHome: posixPath(variant ? isolatedHome : realRoot), watch: false }
+    },
+    { id: 'authorization', disabled: false },
+    { id: variant?.service ?? 'deepseek-account', disabled: false },
+    ...(routes.size
+      ? [{ id: 'llm-pi-ai', config: { providers: Object.fromEntries(routes) } }]
+      : []),
+    { id: 'agent-default-model', ...(variant ? { disabled: false } : {}), config: selection },
+    ...[
+      ...blocked,
+      ...(variant?.blocked ?? []),
+      ...(mode === 'write' ? [] : readOnlyBlocked),
+      ...(mode === 'text' ? textOnlyBlocked : [])
+    ].map((id) => ({ id, disabled: true })),
+    { id: 'session-persistence-jsonl', config: { root: posixPath(sessions) } },
+    { id: 'storage-json', config: { root: posixPath(storages) } },
+    { id: 'attachment-local', config: { dshHome: posixPath(attachmentHome) } },
+    ...(ephemeral
+      ? [
+          {
+            id: 'spill-local',
+            config: { root: posixPath(join(tempDir, 'spill')), cleanupPeriodDays: 0 }
+          }
+        ]
+      : [])
+  ]
+  await writeFile(patch, stringify(rows), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+  // Every call using a checkout cwd can load its env files.
+  if (!call.scratch) await checkCheckoutEnv(workspace)
+  return {
+    ...call,
+    env,
+    sessionIdentity: {
+      model: selection.provider + '/' + selection.model,
+      effort: selection.reasoningEffort ?? route?.reasoning ?? null
+    },
+    resumeFlags: ephemeral
+      ? undefined
+      : (sessionId: string) => buildCall(mode, ephemeral, sessionId, patch, variant?.profile).flags
+  }
 }

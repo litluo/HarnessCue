@@ -19,7 +19,9 @@ const watchParent = () => {
   setTimeout(() => process.exit(3), 8000)
 }
 const args = process.argv.slice(2)
-if (args.includes('app-server') && process.env.FIXTURE_CODEX) await import('./codex-fixture.mjs')
+if (process.env.FIXTURE_TW) await import('./tokenworks-fixture.mjs')
+else if (args.includes('app-server') && process.env.FIXTURE_CODEX)
+  await import('./codex-fixture.mjs')
 else if (args.includes('--version'))
   console.log(
     process.env.FIXTURE_VERSION ??

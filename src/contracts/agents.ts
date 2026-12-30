@@ -3,6 +3,7 @@ export const harnessNames = {
   claude: 'Claude Code',
   copilot: 'GitHub Copilot CLI',
   dsh: 'DeepSeek Harness',
+  tokenworks: '词元工坊（TokenWorks）',
   antigravity: 'Antigravity'
 } as const
 export type HarnessId = keyof typeof harnessNames
@@ -128,7 +129,7 @@ export function modelArguments(
   copilotEffortFlag?: CopilotEffortFlag,
   antigravityOptions?: ReasoningOptions
 ) {
-  if (harness === 'dsh') return []
+  if (harness === 'dsh' || harness === 'tokenworks') return []
   const args = model ? ['--model', model] : []
   if (!effort) return args
   if (harness === 'antigravity') {

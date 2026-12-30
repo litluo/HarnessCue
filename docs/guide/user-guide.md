@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-29
+> 更新：2026-12-30
 > 关联：[文档导航](../README.md)、[产品概览与边界](../requirements/overview.md)、[阶段规划](../development/roadmap.md)
 > 工作状态：已审阅
 
@@ -59,7 +59,7 @@ Codex 只读模板包含 `tool_timeout_sec = 180` 和 8 个工具的 `enabled_to
 
 Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果，检查子进程和管道权限。入口缺失时核对 `LOCALAPPDATA` 和 `PATH`。若 `.cmd` 路径含特殊字符，请使用可信的原生可执行入口。
 
-## 只读异步审阅（`v0.2.0-rc.3`）
+## 只读异步审阅
 
 如果宿主有单次调用超时，建议单独注册只读服务。运行 `node src/cli.ts --print-config codex --read-only`，可将 `codex` 换成其他目标或 `all`。模板会把 `--read-only` 写入服务启动参数。直接启动可用 `harnesscue --read-only`，也可设置 `HARNESSCUE_READ_ONLY=1` 或 `true` 后重启服务。
 
@@ -73,7 +73,7 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 | 模型可见工具 | 使用方式 |
 | --- | --- |
-| `harness_list` | 用 `{}` 获取五家入口，或传入 `harness` 和 `refresh: true` 强制重扫指定入口。 |
+| `harness_list` | 用 `{}` 获取当前可见入口，或传入 `harness` 和 `refresh: true` 强制重扫指定入口。 |
 | `harness_ask` | 同步问答。未传目录时默认 `text`，传入 `cwd` 时默认 `read`。检查 `effective_mode` 确认实际能力。 |
 | `harness_run` | 同步执行写任务。默认在指定 `cwd` 操作，可传 `isolation: "worktree"` 在独立目录中执行。 |
 | `harness_start` | 默认模式同 `harness_ask`。异步返回 `task_id`、`requested_mode` 和 `effective_mode`。写入须显式传 `mode: "write"` 与有效 `cwd`。 |
@@ -87,11 +87,21 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 长回复请用 `harness_status` 单查，例如 `{"task_id":"实际ID","reply_offset":0,"reply_length":16384}`。偏移范围为 0 至 100000000，长度范围为 1 至 131072，默认分别为 0 和 16384。传入任一分页参数后，任务返回 `reply_offset`、`reply_total_chars` 和 `reply_has_more`。偏移按脱敏后的 Unicode 码点计数。响应受 512 KiB 限制，下一次偏移应加上实际收到的字符数（JavaScript 用 `Array.from(reply).length`）。若 `reply_has_more` 为假即可停止。批量和列表查询不能分页读取回复。
 
-目标 ID 为 `codex`、`claude`、`dsh`、`antigravity` 和 `copilot`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
+目标 ID 为 `codex`、`claude`、`dsh`、`antigravity`、`copilot` 和可选的 `tokenworks`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
 同一目录、目标和 `session_key` 可复用可确认模型身份的原生会话。切换模式、模型或强度可能新建会话。默认传输下，`ephemeral: true` 跳过复用记录，原生无痕能力取决于 CLI。重置只清除 HarnessCue 的绑定，不删除厂商历史。会话列表隐藏原生会话 ID，最多返回 1000 条。回复或列表出现 `truncated: true` 时表示内容不完整，可按目录、入口或会话键缩小查询范围。
 
 默认 `inplace` 写入在同一服务中按目录互斥。同目录和父子目录的写任务会排队串行，其他目录可并行。共享同一任务库的另一宿主正在写入重叠目录时，请等它完成，或改用 `isolation: "worktree"` 在独立检出中并行开发。`read` 和 `text` 不受写目录互斥限制。
+
+### 词元工坊（TokenWorks）
+
+先在词元工坊桌面端登录并确认模型可用。Windows 和 macOS 自动检查桌面内置入口。其他安装位置可设置 `HARNESSCUE_ENTRY_TOKENWORKS`，指向词元工坊随附的 CLI。探测不会搜索 PATH 中的独立 `dsh`。词元工坊只作为委派目标，继续在原有 MCP 宿主注册 HarnessCue。
+
+未安装且未配置时，全量列表、看板和 `--doctor` 隐藏该入口。调用 `harness_list` 并传入 `{"harness":"tokenworks","refresh":true}` 可单独排查。已发现但未验证通过的入口、指定路径错误的入口也会出现在全量列表中。
+
+`TOKENWORKS_HOME` 可覆盖数据目录。默认使用 Windows 的 `%APPDATA%`、macOS 的 `用户主目录/Library/Application Support` 或 Linux 的 `用户主目录/.config` 下的 `tokenworks-desktop-harness` 子目录。请与原版 DSH 数据目录分开。模型优先采用桌面配置，其次采用缓存的默认模型。未配置时请显式指定 `model`，从对应模型的 `reasoning` 中选择 `effort`。模型 ID 含斜杠时，请使用目录返回的完整名称。例如默认路由 `campus` 的模型 `vendor/alpha` 显示为 `campus/vendor/alpha`，与提供方 `vendor` 的 `vendor/alpha` 分开。
+
+例如向 `harness_ask` 传入 `{"harness":"tokenworks","mode":"text","prompt":"只回复 OK"}`。支持目录只读、写入、Worktree 和会话续接。启动时等待配置应用提示，8 秒后仍未收到则尝试发送输入。若出现 `NOT_READY`，请检查桌面端登录与配置同步状态，并避免设置过短的空闲超时。
 
 ### 总超时与空闲超时
 
@@ -115,7 +125,7 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 ### Codex `app-server` 内存会话（实验性可选模式）
 
-在宿主启动 HarnessCue 的环境中设置 `HARNESSCUE_CODEX_TRANSPORT=app-server` 并重启服务。其他四家入口不受影响。使用支持 [Codex App Server](https://developers.openai.com/codex/app-server/) 的本机 CLI。默认的 `exec` 模式仍然可用。
+在宿主启动 HarnessCue 的环境中设置 `HARNESSCUE_CODEX_TRANSPORT=app-server` 并重启服务。其他入口不受影响。使用支持 [Codex App Server](https://developers.openai.com/codex/app-server/) 的本机 CLI。默认的 `exec` 模式仍然可用。
 
 - 每轮仍会启动离线配置探针。常驻模型进程通过 stdio 通信，无需额外端口。所有新线程都请求 `ephemeral: true`，即使请求指定 `ephemeral: false` 也不会切换到持久化历史。
 - **是否续接由 `session_key` 决定。** 在同一个宿主中，目录、模式、模型、强度和隔离配置一致时，重复使用示例中的键可续接内存线程。显式 `ephemeral: true` 和键可同时使用。要完全独立地提问，请省略键。若服务端未明确确认无痕线程，调用会在发送提示词前失败。若本地和服务端都无法确认模型，本轮结束后不保留绑定。

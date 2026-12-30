@@ -67,6 +67,9 @@ for (const a of harnessAdapters)
             JSON.parse(flags[flags.indexOf('--settings') + 1]).permissions.deny.includes('mcp(*)')
           )
           break
+        case 'tokenworks':
+          assert.ok(flags.includes('tw') && flags.includes('never'))
+          break
         case 'dsh':
           assert.ok(flags.includes('headless') && flags.includes('never'))
           break
@@ -83,7 +86,7 @@ for (const a of harnessAdapters)
       assert.equal(extractUsage(a.id, 'plain'), null)
       return
     }
-    const [session, thinking, usage, stderr] = samples[a.id]
+    const [session, thinking, usage, stderr] = samples[a.id === 'tokenworks' ? 'dsh' : a.id]
     const stdout = [session, thinking, usage].map((row) => JSON.stringify(row)).join('\n')
     const failure = { code: 1, stdout: '', stderr }
     assert.equal(a.extractSessionId!({ code: 0, stdout, stderr: '' }), 'abc')
@@ -95,7 +98,8 @@ for (const a of harnessAdapters)
     )
     assert.equal(a.parseStreamLine!(JSON.stringify(thinking), 'stdout')[0].kind, 'thinking')
     assert.equal(extractUsage(a.id, stdout)?.inputTokens, 4)
-    if (a.id === 'dsh') assert.equal(extractUsage(a.id, stdout)?.cachedInputTokens, 3)
+    if (a.id === 'dsh' || a.id === 'tokenworks')
+      assert.equal(extractUsage(a.id, stdout)?.cachedInputTokens, 3)
   })
 
 test('DSH isolated overlay and both root env guards', async (t) => {
