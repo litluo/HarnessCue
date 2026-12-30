@@ -44,6 +44,32 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 
 只读服务不提供 `harness_run` 和 `harness_worktrees`，拒绝写入和 Worktree 隔离，`harness_sessions` 仅可列出绑定。看板可显示已有工作树，但不提供清理或会话重置。只读限制针对委派能力，本机任务、审阅结果和会话绑定仍会持久化。仅在可信环境使用。
 
+## 入口扫描范围
+
+运行 `node src/cli.ts --doctor` 查看入口和版本。查看完整模型目录请用 `node src/cli.ts --doctor --json` 或 `harness_list`。也可用 `harness_list` 传入 `{"harness":"dsh","refresh":true}` 强制重扫单个目标。CLI 公共目录包括 PATH、`~/.local/bin` 和 Windows 的 `%APPDATA%/npm`。自动选择优先使用验证通过的独立 CLI，其次是桌面内置入口。可通过 `HARNESSCUE_ENTRY_<ID>` 指定可执行文件绝对路径，设置后仅验证该路径。
+
+| 目标 | 自动扫描位置与限制 |
+| --- | --- |
+| `codex` | 公共目录中的 `codex`，Windows 另通过 Appx 查询 Codex Desktop 安装位置下的 `app/resources/codex.exe`。 |
+| `claude` | 公共目录中的 `claude`，Windows 另查 `%LOCALAPPDATA%/Programs/claude`。 |
+| `dsh` | 公共目录中的 `dsh`，Windows 和 macOS 的桌面内置入口见下节。 |
+| `antigravity` | 公共目录中的独立 `agy` CLI，Windows 另查 `%LOCALAPPDATA%/agy/bin`。桌面 GUI 不作为无头 CLI 使用。 |
+| `copilot` | 公共目录中的 `copilot`，Windows 另查 `%LOCALAPPDATA%/GitHubCopilotCLI`，排除 VS Code 引导器。 |
+| `tokenworks` | Windows 查 `%LOCALAPPDATA%/Programs/tokenworks-desktop/resources/runtime/cli/bin/dsh.cmd`。macOS 在 `/Applications` 依次查 USTC TokenWorks、词元工坊、TokenWorks 三种应用名下的 `Contents/Resources/runtime/cli/bin/dsh`。不扫描 PATH 上的裸 `dsh`。 |
+
+### DSH Desktop 与数据目录
+
+Windows 新版 DSH Desktop 0.14.x 的默认入口是 `%LOCALAPPDATA%/Programs/DSH Desktop/DSH Desktop.exe`。若另装了独立 CLI 且希望使用桌面账号，将 `HARNESSCUE_ENTRY_DSH` 设为该 EXE 的实际绝对路径。不要填写 ASAR 内部脚本路径，也无需制作启动脚本。
+
+HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `resources/app.asar/node_modules/@deepseek-ai/dsh/lib/bin.js` 作为固定首参数。安装包缺失或版本验证失败时入口不可用。探测结果显示内置 DSH CLI 的版本，可能与桌面应用版本不同。
+
+旧版 Windows 桌面入口为 `%LOCALAPPDATA%/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd`，macOS 入口为 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`。
+
+- 显式设置的 `DSH_HOME` 优先。未设置时，只有新版 Windows EXE 会优先使用已存在的 `%APPDATA%/dsh-desktop/harness`。若缺少 `APPDATA`，使用用户主目录下的 `AppData/Roaming` 作为基准。桌面数据目录不存在时回退 `~/.dsh`，独立 CLI 和旧版入口也默认使用 `~/.dsh`。
+- 客户端自检 `node src/cli.ts --doctor --client dsh` 只检查显式指定的 `DSH_HOME`。未指定时先查 `~/.dsh`，若未发现注册，Windows 再查 `%APPDATA%/dsh-desktop/harness`。每个目录依次检查 desktop、headless 和 web 的 `profiles/<profile>/cordis.patch.yml`。
+- 模型目录读取对应数据目录的 profile。没有可直接读取的 pi-ai 包时仍列出官方模型和有效的配置模型。任务通过临时 `DSH_HOME` 和 `--patch` 引用凭据及存储路径，不修改桌面端补丁。无痕调用把会话、存储、附件和溢出文件放在隔离目录。
+- 请把临时目录放在工作区和各数据目录之外。USTC 词元工坊继续使用独立的 `TOKENWORKS_HOME`。切换账号或数据目录后请重载服务，并使用新的会话键。
+
 ## 任务与工具（默认服务）
 
 | 模型可见工具 | 使用方式 |
@@ -193,6 +219,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | 变量 | 用途与默认值 |
 | --- | --- |
 | `HARNESSCUE_ENTRY_<ID>` | 指定入口绝对路径，例如 `HARNESSCUE_ENTRY_CODEX`、`HARNESSCUE_ENTRY_ANTIGRAVITY`。 |
+| `DSH_HOME` | 指定原版 DSH 数据目录，优先于[桌面端默认路径](#dsh-desktop-与数据目录)。 |
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
 | `HARNESSCUE_PERSIST_SESSIONS` | `auto`（默认）、`always` 或 `never`，详见[原生会话落盘策略](#原生会话落盘策略)。 |

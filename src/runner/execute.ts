@@ -119,7 +119,8 @@ async function invokeTurn(
     (!adapter.capabilities.supportsFast || !catalog.capabilities.supportsFast)
   )
     throw new DomainError(harness + ' 当前入口不支持显式 fast 参数。')
-  const options = { fast, model, effort, ephemeral, catalog, appServer: Boolean(pool) }
+  const launch = adapter.resolveLaunch?.(path)
+  const options = { launch, fast, model, effort, ephemeral, catalog, appServer: Boolean(pool) }
   const build =
     mode === 'write'
       ? adapter.buildWriteCall
@@ -127,11 +128,14 @@ async function invokeTurn(
         ? adapter.buildWorkspaceReadCall
         : adapter.buildTextCall
   const env = childEnvironment()
-  const preparedEnv = adapter.prepareEnvironment ? await adapter.prepareEnvironment(env) : env
+  const preparedEnv = {
+    ...(adapter.prepareEnvironment ? await adapter.prepareEnvironment(env) : env),
+    ...launch?.env
+  }
   const probe: CallProbe = async (flags, cwd, interaction) => {
     await runProbeProcess(
       path,
-      flags,
+      [...(launch?.prefixFlags ?? []), ...flags],
       15000,
       process.platform,
       { ...preparedEnv, ...interaction.env },
@@ -265,7 +269,7 @@ async function invokeTurn(
     if (mode === 'write') turn.beforeWrite?.()
     const result = await invoke(
       path,
-      flags,
+      [...(launch?.prefixFlags ?? []), ...flags],
       input.prompt,
       cwd,
       signal,

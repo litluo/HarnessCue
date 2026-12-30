@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.6` 兼容性与看板修复）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.7` 桌面端兼容与发布准备）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -72,12 +72,18 @@
 - 为委派工具增加 `fast`，首期适配 Codex，在进程与会话复用时区分开启、关闭和省略。
 - 补充入口扫描范围和官方链接，统一 USTC 词元工坊展示名。
 
-### `v0.2.0-rc.6` 兼容性与看板修复（进行中）
+### `v0.2.0-rc.6` 兼容性与看板修复（已完成）
 
 - 修复 macOS 的 USTC 词元工坊入口探测、源码行号误脱敏和长回复预览截断，完善多步用量统计及看板升级提示。
 
+### `v0.2.0-rc.7` 桌面端兼容与发布准备（进行中）
+
+- 支持 Windows DSH Desktop 0.14.x 的 ASAR 内置 CLI，按入口选择独立数据目录，保留旧版桌面端和 CLI 支持。
+- 调整 Windows CI 的 PowerShell 冷启动超时，完善首页实机示例、首次验证和升级卸载流程。
+
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 
-- 评估 Qoder、OpenCode、Kimi CLI、Trae、Gemini CLI 等入口的适配，以及历史任务清理、调用统计与真实 CLI 版本兼容矩阵。
+- 正在评估适配 Qoder、OpenCode、Kimi CLI、Trae 和 Gemini CLI。
+- 评估历史任务清理、调用统计与真实 CLI 版本兼容矩阵。
 - 按实际使用反馈决定是否增加可选 `Streamable HTTP` 传输。
 - 完善跨平台（Windows / macOS / Linux）验证与 `npx` / npm 包发布流程。

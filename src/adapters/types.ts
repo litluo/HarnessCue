@@ -58,7 +58,9 @@ export type CallProbe = (
 ) => Promise<void>
 export type SessionIdentity = { fast?: boolean; model: string | null; effort: string | null }
 type ModelOptions = SessionIdentity
+export type Launch = { prefixFlags: string[]; env?: NodeJS.ProcessEnv }
 export type CallOptions = ModelOptions & {
+  launch?: Launch | null
   ephemeral: boolean
   appServer?: boolean
   catalog?: Catalog
@@ -82,6 +84,7 @@ export interface HarnessAdapter {
   capabilities: HarnessCapabilities
   discoverPaths(env: DiscoveryEnvironment): CandidatePath[] | Promise<CandidatePath[]>
   classifyPath?(entry: CandidatePath, realPath: string, env: DiscoveryEnvironment): CandidatePath
+  resolveLaunch?(path: string, platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv): Launch | null
   parseVersion(stdout: string, source: HarnessEntrySource): string | null
   protectedTempRoots?(): string[]
   verifyCandidate?(
@@ -93,7 +96,8 @@ export interface HarnessAdapter {
     query: ProbeQuery,
     workspace?: string,
     base?: Catalog,
-    probeRoot?: string
+    probeRoot?: string,
+    launch?: Launch | null
   ): Promise<Catalog>
   modelArguments(model: string | null, effort: string | null, catalog?: Catalog): string[]
   catalogForEffort?: boolean

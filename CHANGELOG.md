@@ -2,6 +2,12 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.0-rc.7（2026-12-30）
+
+- Windows 支持自动发现和直接启动 DSH Desktop 0.14.x 内嵌的 ASAR CLI，按入口选择桌面数据目录，兼容独立 CLI、旧版桌面端和显式 `DSH_HOME`。
+- Windows 配置测试使用 `-NoLogo`，将 PowerShell 冷启动超时放宽到 30 秒。
+- 首页加入两张实机截图和自然语言示例，完善安装、首次验证、升级与卸载说明。详细扫描路径移至[使用指南](docs/guide/user-guide.md#入口扫描范围)。
+
 ## 0.2.0-rc.6（2026-12-30）
 
 - 修复 [GitHub Issue #1](https://github.com/litluo/HarnessCue/issues/1)，macOS 优先发现 USTC TokenWorks.app，并兼容原有应用名。

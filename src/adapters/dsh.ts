@@ -1,6 +1,7 @@
+import { lstatSync, statSync } from 'node:fs'
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve, win32 } from 'node:path'
+import { join, resolve, win32, dirname } from 'node:path'
 import { parseEnv } from 'node:util'
 import { stringify } from 'yaml'
 import { dshOfficialProvider, harnessNames, type ReasoningOptions } from '../contracts/agents.ts'
@@ -15,7 +16,7 @@ import {
   streamSessionId,
   versionParser
 } from './shared.ts'
-import type { CallMode, HarnessAdapter, PreparedCall } from './types.ts'
+import type { CandidatePath, CallMode, HarnessAdapter, PreparedCall } from './types.ts'
 import {
   resetThinking,
   thinkingFields,
@@ -40,7 +41,71 @@ const id = 'dsh',
   desktopLabel = 'DeepSeek Harness Desktop'
 const desktopPath =
   /(?:^|[\\/])DeepSeek Harness(?:\.app[\\/]Contents)?[\\/]resources[\\/]runtime[\\/]cli[\\/]bin[\\/]dsh(?:\.cmd)?$/i
-const home = () => resolve(process.env.DSH_HOME || join(homedir(), '.dsh'))
+export function tokenworksHome(env = process.env, platform = process.platform) {
+  const parent =
+    platform === 'win32'
+      ? env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+      : platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support')
+        : join(homedir(), '.config')
+  return resolve(env.TOKENWORKS_HOME || join(parent, 'tokenworks-desktop-harness'))
+}
+function dataPath(path: string) {
+  try {
+    return diskPath(resolve(path))
+  } catch {
+    throw new DomainError('无法解析 DSH 或 TokenWorks 数据目录，请检查访问权限和失效的目录链接。')
+  }
+}
+function checkProbeTemp(env = process.env, platform = process.platform) {
+  if (containsPath(dataPath(tokenworksHome(env, platform)), dataPath(tmpdir())))
+    throw new DomainError('DSH 探针临时目录位于 TokenWorks 数据目录内，已拒绝启动。')
+}
+function checkedDshHome(path: string, env = process.env, platform = process.platform) {
+  const actual = dataPath(path)
+  const tw = dataPath(tokenworksHome(env, platform))
+  for (const sub of [
+    '',
+    'sessions',
+    'storages',
+    'attachment',
+    'attachments',
+    'attachments/v1',
+    'profiles',
+    'profiles/desktop',
+    'profiles/headless',
+    'profiles/web',
+    '.credentials.yaml'
+  ]) {
+    const target = dataPath(join(actual, sub))
+    if (containsPath(target, tw) || containsPath(tw, target))
+      throw new DomainError(
+        'DSH 与 TokenWorks 数据目录重叠，请检查 DSH_HOME、TOKENWORKS_HOME 及子目录链接。'
+      )
+  }
+  return actual
+}
+const defaultHome = () => join(homedir(), '.dsh')
+const desktopHome = (env = process.env) =>
+  join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'dsh-desktop', 'harness')
+function home(electron = false, env = process.env) {
+  if (env.DSH_HOME) return resolve(env.DSH_HOME)
+  if (!electron) return defaultHome()
+  const desktop = desktopHome(env)
+  try {
+    return statSync(desktop, { throwIfNoEntry: false })?.isDirectory()
+      ? resolve(desktop)
+      : defaultHome()
+  } catch {
+    throw new DomainError('无法检查 DSH Desktop 数据目录，请检查访问权限。')
+  }
+}
+export function dshDataRoots() {
+  const paths = [defaultHome(), process.env.DSH_HOME]
+  if (process.platform === 'win32') paths.push(desktopHome())
+  return paths.flatMap((path) => (path ? [dataPath(path)] : []))
+}
+const electronEntry = (path: string) => win32.basename(path).toLowerCase() === 'dsh desktop.exe'
 const parseVersion = versionParser([
   /^(?:dsh|DeepSeek Harness)(?:\s+version)?[\s:]+v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/i
 ])
@@ -78,9 +143,8 @@ const readOnlyBlocked = [
 const textOnlyBlocked = ['tool-fs', 'tool-fs-search', 'agent-instructions']
 
 function persistentPath(checkout: string | undefined, path: string, label: string) {
-  if (!checkout) return path
-  const actual = diskPath(path)
-  if (containsPath(checkout, actual))
+  const actual = dataPath(path)
+  if (checkout && containsPath(checkout, actual))
     throw new DomainError(
       `DeepSeek Harness 的 ${label} 位于工作区内，无法在只读调用中保存会话。请启用无痕会话或将 ${label} 移至工作区之外。`
     )
@@ -145,11 +209,43 @@ export const dsh: HarnessAdapter = {
     supportsSessionResume: true,
     sandboxLevel: 'os-sandbox',
     sessionNote:
-      '开启无痕时将临时会话隔离到临时目录并随调用销毁。关闭后会话写入 ~/.dsh/sessions，可在 DeepSeek Harness Desktop 查看。'
+      '开启无痕时将临时会话隔离到临时目录并随调用销毁。关闭后会话写入当前 DSH 数据目录的 sessions 子目录。'
+  },
+  protectedTempRoots: () => [...dshDataRoots(), dataPath(tokenworksHome())],
+  resolveLaunch(path, platform = process.platform, env = process.env) {
+    // Injected discovery environments may differ from the running process.
+    if (env !== process.env) {
+      checkedDshHome(home(false, env), env, platform)
+      checkProbeTemp(env, platform)
+    }
+    if (platform !== 'win32') return null
+    const executable = diskPath(path)
+    if (!electronEntry(executable)) {
+      if (electronEntry(path)) throw new DomainError('DSH Desktop 入口指向了其他程序。')
+      return null
+    }
+    const install = dirname(executable)
+    const archive = join(install, 'resources', 'app.asar')
+    // Check the archive boundary, never the Electron-only virtual script path.
+    if (
+      !lstatSync(archive, { throwIfNoEntry: false })?.isFile() ||
+      !containsPath(install, diskPath(archive))
+    )
+      throw new DomainError('DSH Desktop 缺少有效的安装目录内 resources/app.asar，已拒绝启动。')
+    return {
+      prefixFlags: [join(archive, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1', DSH_HOME: checkedDshHome(home(true, env), env, platform) }
+    }
   },
   discoverPaths(env) {
-    const entries = cliPaths(id, env)
+    const entries: CandidatePath[] = cliPaths(id, env)
     const local = env.env.LOCALAPPDATA
+    if (env.platform === 'win32' && local)
+      entries.push({
+        path: win32.join(local, 'Programs', 'DSH Desktop', 'DSH Desktop.exe'),
+        source: 'desktop-bundled',
+        sourceLabel: 'DSH Desktop'
+      })
     const path =
       env.platform === 'win32' && local
         ? win32.join(
@@ -169,22 +265,31 @@ export const dsh: HarnessAdapter = {
       ? [...entries, { path, source: 'desktop-bundled', sourceLabel: desktopLabel }]
       : entries
   },
-  classifyPath(entry, realPath) {
+  classifyPath(entry, realPath, env) {
+    if (env.platform === 'win32' && electronEntry(realPath))
+      return {
+        ...entry,
+        path: realPath,
+        source: 'desktop-bundled',
+        sourceLabel: 'DSH Desktop'
+      }
     if (entry.source !== 'custom' && (desktopPath.test(entry.path) || desktopPath.test(realPath)))
       return { ...entry, source: 'desktop-bundled', sourceLabel: desktopLabel }
     return entry
   },
   async verifyCandidate(run) {
+    checkedDshHome(home())
+    checkProbeTemp()
     const output = await run(['--version'])
     const identified = parseVersion(output, 'custom')
     if (identified) return identified
     const version = bareVersion.exec(output)?.[1]
     return version && /DeepSeek Harness/i.test(await run(['--help'])) ? version : null
   },
-  async probeCatalog(_query, _workspace, base) {
+  async probeCatalog(_query, _workspace, base, _probeRoot, launch) {
+    const root = checkedDshHome(launch?.env?.DSH_HOME ?? home())
     if (base) return base
-    const root = home(),
-      { ordered, configured } = await profiles(root)
+    const { ordered, configured } = await profiles(root)
     const { routes, invalid } = providerRoutes(ordered)
     const selected = modelSelection(null, null, configured)
     const providers = new Set(routes.keys())
@@ -360,7 +465,7 @@ export function createDshStreamParser(
 
 type Preparation = Parameters<NonNullable<HarnessAdapter['prepareCall']>>[0]
 export async function prepareDsh(
-  { tempDir, model, effort, mode, ephemeral, workspace, resumeSessionId }: Preparation,
+  { tempDir, model, effort, mode, ephemeral, workspace, resumeSessionId, launch }: Preparation,
   variant?: {
     root: string
     profile: string
@@ -371,12 +476,16 @@ export async function prepareDsh(
   }
 ): Promise<PreparedCall> {
   if (!tempDir) throw new DomainError('缺少 DeepSeek Harness 的隔离配置目录。')
+  // Direct adapter calls may supply a directory without going through Runner.scratch().
+  if (!variant && containsPath(dataPath(tokenworksHome()), dataPath(tempDir)))
+    throw new DomainError('DSH 临时目录位于 TokenWorks 数据目录内，已拒绝调用。')
   const patch = join(tempDir, 'overlay.yml'),
     call = buildCall(mode, ephemeral, resumeSessionId, patch, variant?.profile)
-  const checkout = mode !== 'write' && !ephemeral ? await realpath(workspace) : undefined
+  const checkout =
+    mode !== 'write' && (!ephemeral || launch) ? await realpath(workspace) : undefined
   const realRoot = persistentPath(
     checkout,
-    variant?.root ?? home(),
+    variant?.root ?? checkedDshHome(launch?.env?.DSH_HOME ?? home()),
     variant ? 'TOKENWORKS_HOME' : 'DSH_HOME'
   )
   const isolatedHome = join(tempDir, 'dsh-home')

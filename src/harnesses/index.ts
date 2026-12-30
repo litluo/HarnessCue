@@ -11,6 +11,7 @@ import {
   type HarnessId
 } from '../contracts/agents.ts'
 
+import { DomainError } from '../adapters/utils.ts'
 import { harnessAdapter, harnessAdapters } from '../adapters/registry.ts'
 import {
   absoluteEntry,
@@ -26,6 +27,8 @@ import type {
   DiscoveryEnvironment,
   HarnessAdapter,
   InvocationResult,
+  Launch,
+  ProbeQuery,
   ProbeInteraction
 } from '../adapters/types.ts'
 
@@ -223,6 +226,11 @@ async function probeFile(path: string, signal?: AbortSignal): Promise<FileProbe 
   return { realPath, executable }
 }
 
+function launchQuery(run: ProbeQuery, launch?: Launch | null): ProbeQuery {
+  if (!launch) return run
+  return (flags, timeout, overrides) =>
+    run([...launch.prefixFlags, ...flags], timeout, { ...launch.env, ...overrides })
+}
 async function probe(
   adapter: HarnessAdapter,
   preference: HarnessEntryPreference,
@@ -305,7 +313,7 @@ async function probe(
         status: 'unverified'
       }
       if (skipVerifyReason) return { ...result, note: skipVerifyReason }
-      if (mode !== 'auto' && source !== mode)
+      if (mode !== 'auto' && mode !== 'custom' && source !== mode)
         return { ...result, note: '当前入口模式未启用此来源，未执行探测。' }
       if (!info.executable) return { ...result, note: '当前账户无法执行此文件。' }
       try {
@@ -317,7 +325,7 @@ async function probe(
         }
       }
       try {
-        const run = query(path)
+        const run = launchQuery(query(path), adapter.resolveLaunch?.(path, env.platform, env.env))
         const verification = adapter.verifyCandidate
           ? await adapter.verifyCandidate(run, source, probeRoot)
           : adapter.parseVersion(await run(['--version']), source)
@@ -326,6 +334,10 @@ async function probe(
         if (verification) return { ...result, ...verification }
       } catch (error) {
         signal?.throwIfAborted()
+        if (error instanceof DomainError && adapter.optional)
+          return { ...result, note: '可选入口配置不可用，请检查独立数据目录与模型配置。' }
+        if (error instanceof DomainError && adapter.resolveLaunch)
+          return { ...result, note: error.message }
         if ((error as NodeJS.ErrnoException).code === 'EPERM')
           return {
             ...result,
@@ -342,7 +354,7 @@ async function probe(
     mode === 'auto'
       ? (ready('cli') ?? ready('desktop-bundled') ?? candidates[0])
       : mode === 'custom'
-        ? candidates.find((candidate) => candidate.source === 'custom')
+        ? candidates[0] // Custom discovery supplies only the explicitly selected path.
         : ready(mode)
   let preferenceError: string | null = null
   if (mode === 'custom' && selected?.status !== 'ready')
@@ -359,13 +371,23 @@ async function probe(
   let catalog = emptyCatalog()
   while (selected?.status === 'ready') {
     try {
-      catalog = await adapter.probeCatalog(query(selected.path), undefined, undefined, probeRoot)
+      const launch = adapter.resolveLaunch?.(selected.path, env.platform, env.env)
+      catalog = await adapter.probeCatalog(
+        launchQuery(query(selected.path), launch),
+        undefined,
+        undefined,
+        probeRoot,
+        launch
+      )
       break
     } catch (error) {
       signal?.throwIfAborted()
-      if (!adapter.optional) throw error
+      if (!adapter.optional && !(error instanceof DomainError && adapter.resolveLaunch)) throw error
       selected.status = 'unverified'
-      selected.note = '可选入口配置不可用，请检查独立数据目录与模型配置。'
+      selected.note =
+        error instanceof DomainError && adapter.resolveLaunch
+          ? error.message
+          : '可选入口配置不可用，请检查独立数据目录与模型配置。'
       const next = mode === 'auto' ? (ready('cli') ?? ready('desktop-bundled')) : ready(mode)
       if (!next) {
         preferenceError = selected.note
@@ -447,8 +469,14 @@ function workspaceHarnesses(harnesses: Harness[], workspace: string, signal?: Ab
         dshDefaultProvider
       } = harness
       if (harness.status !== 'ready' || !path) return harness
-      const catalog = await harnessAdapter(harness.id).probeCatalog(
-        (flags, timeoutMs = 5000, overrides) => env.run(path, flags, timeoutMs, signal, overrides),
+      const adapter = harnessAdapter(harness.id)
+      const launch = adapter.resolveLaunch?.(path, env.platform, env.env)
+      const catalog = await adapter.probeCatalog(
+        launchQuery(
+          (flags, timeoutMs = 5000, overrides) =>
+            env.run(path, flags, timeoutMs, signal, overrides),
+          launch
+        ),
         workspace,
         {
           models,
@@ -458,7 +486,9 @@ function workspaceHarnesses(harnesses: Harness[], workspace: string, signal?: Ab
           defaultReasoning,
           copilotEffortFlag,
           dshDefaultProvider
-        }
+        },
+        undefined,
+        launch
       )
       return { ...harness, ...catalog }
     }),

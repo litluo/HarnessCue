@@ -1,12 +1,18 @@
 import { mkdir, mkdtemp, rm, writeFile, lstat, opendir } from 'node:fs/promises'
 import { lstatSync } from 'node:fs'
 import { safeTempRoot } from '../runner/scratch.ts'
-import { homedir } from 'node:os'
-import { join, resolve, win32, dirname } from 'node:path'
+import { join, win32, dirname } from 'node:path'
 import { parseDocument } from 'yaml'
 import { harnessNames, type ReasoningOptions } from '../contracts/agents.ts'
 import { jsonFile, readLocalBytes, record } from '../harnesses/models.ts'
-import { createDshStreamParser, dsh, prepareDsh, buildCall } from './dsh.ts'
+import {
+  tokenworksHome,
+  dshDataRoots,
+  createDshStreamParser,
+  dsh,
+  prepareDsh,
+  buildCall
+} from './dsh.ts'
 import {
   profile,
   providerId,
@@ -37,14 +43,9 @@ const blocked = [
   'ui-workspace-archive-manager',
   'mermaid'
 ]
-function originalHomes() {
-  return [join(homedir(), '.dsh'), process.env.DSH_HOME].flatMap((path) =>
-    path ? [diskPath(resolve(path))] : []
-  )
-}
 function protectedTempRoots() {
   const cwd = diskPath(process.cwd())
-  const roots = [cwd, ...originalHomes()]
+  const roots = [cwd, ...dshDataRoots()]
   for (let dir = cwd; dirname(dir) !== dir; dir = dirname(dir)) {
     if (lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) {
       roots.push(dir)
@@ -54,17 +55,11 @@ function protectedTempRoots() {
   return roots
 }
 function home(checkout?: string) {
-  const parent =
-    process.platform === 'win32'
-      ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
-      : process.platform === 'darwin'
-        ? join(homedir(), 'Library', 'Application Support')
-        : join(homedir(), '.config')
-  const root = resolve(process.env.TOKENWORKS_HOME || join(parent, 'tokenworks-desktop-harness'))
+  const root = tokenworksHome()
   if (lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new DomainError('TOKENWORKS_HOME 不能指向符号链接。')
   const actual = diskPath(root)
-  if (originalHomes().some((other) => containsPath(other, actual) || containsPath(actual, other)))
+  if (dshDataRoots().some((other) => containsPath(other, actual) || containsPath(actual, other)))
     throw new DomainError('TOKENWORKS_HOME 必须与 DSH 数据目录分离。')
   function check(path: string) {
     const target = diskPath(path)
@@ -202,6 +197,7 @@ function displayId(route: string, provider: string, id: string) {
 const label = harnessNames.tokenworks
 export const tokenworks: HarnessAdapter = {
   ...dsh,
+  resolveLaunch: undefined,
   parseStreamLine: createDshStreamParser(label),
   id: 'tokenworks',
   optional: true,
@@ -312,7 +308,7 @@ export const tokenworks: HarnessAdapter = {
     const data = home(input.mode === 'write' ? undefined : diskPath(input.workspace))
     if (input.tempDir) {
       const temp = diskPath(input.tempDir)
-      if (originalHomes().some((root) => containsPath(root, temp)))
+      if (dshDataRoots().some((root) => containsPath(root, temp)))
         throw new DomainError('临时目录位于原版 DSH 数据目录内，已拒绝调用。')
     }
 

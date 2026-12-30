@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { env } from './worktree-fixture.ts'
 import { diagnoseClient } from '../src/config/doctor-client.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -228,12 +229,12 @@ test('PowerShell parser preserves ASCII and Unicode apostrophes in both argument
   `
   const parsed = spawnSync(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
     {
       env: { ...process.env, HC_QUOTES: JSON.stringify(cases) },
       windowsHide: true,
       stdio: 'inherit',
-      timeout: 10000
+      timeout: 30000
     }
   )
   assert.equal(parsed.status, 0, parsed.error?.message)
@@ -310,4 +311,31 @@ test('client diagnostics reject remote roots and device names before filesystem 
     else process.env.CODEX_HOME = original
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('DSH doctor checks desktop profiles only after the default root and respects explicit DSH_HOME', async (t) => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'hc-dsh-doctor-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const key of ['HOME', 'USERPROFILE', 'APPDATA']) env(t, key, home)
+  env(t, 'DSH_HOME', '')
+  function register(root: string, profile: string, readOnly: boolean) {
+    const dir = join(root, 'profiles', profile)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'cordis.patch.yml'),
+      snippets(undefined, undefined, readOnly).dsh.files['cordis.patch.yml']
+    )
+  }
+  const status = async (id: string, platform: NodeJS.Platform = 'win32') =>
+    (await diagnoseClient('dsh', platform)).checks.find((check) => check.id === id)?.status
+  register(join(home, 'dsh-desktop', 'harness'), 'desktop', true)
+  assert.equal(await status('registration'), 'PASS')
+  assert.equal(await status('readOnly'), 'PASS')
+  assert.equal(await status('registration', 'linux'), 'FAIL')
+  register(join(home, '.dsh'), 'web', false)
+  assert.equal(await status('readOnly'), 'WARN')
+  process.env.DSH_HOME = join(home, 'explicit')
+  assert.equal(await status('registration'), 'FAIL')
+  register(process.env.DSH_HOME, 'headless', true)
+  assert.equal(await status('readOnly'), 'PASS')
 })

@@ -118,8 +118,17 @@ function dshServer(value: unknown) {
   }
   return server
 }
-export async function diagnoseClient(client: string) {
+export async function diagnoseClient(client: string, platform = process.platform) {
   const home = homedir()
+  const dshRoots = process.env.DSH_HOME ? [process.env.DSH_HOME] : [localJoin(home, '.dsh')]
+  if (!process.env.DSH_HOME && platform === 'win32')
+    dshRoots.push(
+      localJoin(
+        process.env.APPDATA || localJoin(home, 'AppData', 'Roaming'),
+        'dsh-desktop',
+        'harness'
+      )
+    )
   const agy = localJoin(home, '.gemini', 'antigravity')
   const paths: Record<string, string[]> = {
     codex: [localJoin(process.env.CODEX_HOME || localJoin(home, '.codex'), 'config.toml')],
@@ -138,12 +147,9 @@ export async function diagnoseClient(client: string) {
       localJoin(home, '.gemini', 'antigravity-cli', 'plugins', 'harnesscue', 'mcp_config.json'),
       localJoin(home, '.antigravity', 'mcp_config.json')
     ],
-    dsh: ['desktop', 'headless', 'web'].map((profile) =>
-      localJoin(
-        process.env.DSH_HOME || localJoin(home, '.dsh'),
-        'profiles',
-        profile,
-        'cordis.patch.yml'
+    dsh: dshRoots.flatMap((root) =>
+      ['desktop', 'headless', 'web'].map((profile) =>
+        localJoin(root, 'profiles', profile, 'cordis.patch.yml')
       )
     )
   }
