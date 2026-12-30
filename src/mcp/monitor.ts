@@ -84,6 +84,13 @@ export async function monitorSummary(r: Runner, signal: AbortSignal) {
   )
 }
 
+// Keep the UTF-16 budget but drop a split surrogate at either cut edge.
+function clip(text: string, limit: number) {
+  return limit < 0
+    ? text.slice(limit).replace(/^[\uDC00-\uDFFF]/, '')
+    : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 function taskView(task: Task, detail = false) {
   const view = displayTask(task)
   if (!detail) {
@@ -91,23 +98,23 @@ function taskView(task: Task, detail = false) {
     delete view.reply
     delete view.activity
     delete view.error
-    if (view.cwd.length > 240) view.cwd = '…' + view.cwd.slice(-239)
+    if (view.cwd.length > 240) view.cwd = '…' + clip(view.cwd, -239)
     return view
   }
   // Preserve recent steps even when a large reply needs shortening.
   while (cost(view) > 132 * 1024) {
     view.truncated = true
     if (view.reply && view.reply.length > 4096)
-      view.reply = view.reply.slice(0, Math.floor(view.reply.length / 2))
+      view.reply = clip(view.reply, Math.floor(view.reply.length / 2))
     else if (view.activity && view.activity.length > 1)
       view.activity = view.activity.slice(Math.ceil(view.activity.length / 2))
     else if (view.worktree && (view.worktree.diff_stat || view.worktree.changed_files.length))
       view.worktree = compactWorktree(view.worktree)
     else {
-      view.cwd = view.cwd.slice(-512)
-      view.error = view.error?.slice(0, 1024)
-      view.warning = view.warning?.slice(-1024)
-      view.reply = view.reply?.slice(0, 1024)
+      view.cwd = clip(view.cwd, -512)
+      view.error = view.error && clip(view.error, 1024)
+      view.warning = view.warning && clip(view.warning, -1024)
+      view.reply = view.reply && clip(view.reply, 1024)
       break
     }
   }

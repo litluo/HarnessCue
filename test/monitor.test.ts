@@ -777,11 +777,13 @@ test('built monitor keeps version guidance through refresh and errors and clears
       truncated: false
     }
   })
-  const old = '0.2.0-rc.3'
-  const warning = `当前看板版本（${appVersion}）与后台 MCP 服务版本（${old}）不一致，请在宿主中重载 MCP 服务或重新打开看板。`
+  const old = '0.2.0-rc.5'
+  const warning = `当前看板版本（${appVersion}）与后台 MCP 服务版本（${old}）不一致，后台服务较旧，请在宿主中重载 MCP 服务或重启客户端。`
   const error = 'calling "tools/call": Invalid params'
+  let calls = 0
   let response: unknown = snapshot(old)
   const { elements, wait } = mountMonitor(snapshot(appVersion), async (params) => {
+    calls++
     assert.equal(params.name, 'harness_app_snapshot')
     return response
   })
@@ -802,6 +804,29 @@ test('built monitor keeps version guidance through refresh and errors and clears
   assert.ok(status.text.includes('服务 ' + old + '（看板 ' + appVersion + '）'))
   assert.equal(notice.textContent, warning)
   assert.ok(!notice.hidden)
+  let writes = 0
+  for (const key of ['textContent', 'hidden'] as const) {
+    let current = notice[key]
+    Object.defineProperty(notice, key, {
+      get: () => current,
+      set: (value) => {
+        writes++
+        current = value
+      }
+    })
+  }
+  refresh.onclick()
+  await settled()
+  assert.equal(writes, 0)
+  const before = calls
+  elements.dialog.showModal()
+  elements['#auto'].checked = true
+  elements.dialog.close()
+  assert.ok(refresh.disabled)
+  elements['#auto'].checked = false
+  await settled()
+  assert.equal(calls, before + 1)
+  assert.equal(writes, 0)
   response = { isError: true, content: [{ type: 'text', text: error }] }
   refresh.onclick()
   assert.equal(notice.textContent, warning)
@@ -820,4 +845,57 @@ test('built monitor keeps version guidance through refresh and errors and clears
   refresh.onclick()
   await settled()
   assert.equal(notice.textContent, error)
+  for (const version of ['0.2.0-rc.10', '0.2.0', '0.10.0-rc.1']) {
+    response = snapshot(version)
+    refresh.onclick()
+    await settled()
+    assert.match(notice.textContent, /看板页面较旧，请关闭并重新打开看板/)
+    assert.doesNotMatch(notice.textContent, /重载 MCP/)
+  }
+  response = snapshot('unknown')
+  refresh.onclick()
+  await settled()
+  assert.match(notice.textContent, /重载 MCP 服务或重新打开看板/)
+})
+
+test('monitor budget preserves surrogate pairs at reply, error and warning boundaries', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  r.list = async () => []
+  try {
+    const { call, handshake } = client(r)
+    await handshake()
+    const task = {
+      task_id: 'emoji',
+      harness: 'claude',
+      mode: 'text',
+      effective_mode: 'text',
+      cwd: '.',
+      created_at: 1,
+      duration_ms: 0,
+      status: 'failed'
+    } as const
+    const detail = async (task_id: string) =>
+      (await call('harness_app_snapshot', { task_id })).result.structuredContent.detail
+    r.db.save({ ...task, reply: 'a'.repeat(40000) + '😀' + 'b'.repeat(40000) })
+    const half = await detail(task.task_id)
+    assert.ok(half.truncated && half.reply.isWellFormed())
+    assert.equal(half.reply, 'a'.repeat(40000))
+    const head = 'h'.repeat(1023) + '😀',
+      tail = '😀' + 't'.repeat(1023)
+    r.db.save({
+      ...task,
+      task_id: 'fallback',
+      error: head + 'e'.repeat(70000),
+      warning: 'w'.repeat(70000) + tail,
+      reply: head + 'reply'
+    })
+    const fallback = await detail('fallback')
+    assert.ok(fallback.truncated)
+    for (const field of ['reply', 'error', 'warning']) {
+      assert.ok(fallback[field].isWellFormed(), field)
+      assert.equal(fallback[field].length, 1023)
+    }
+  } finally {
+    await r.close()
+  }
 })

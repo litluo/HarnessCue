@@ -50,6 +50,17 @@ export function createPrivateKeyMasker() {
   }
 }
 
+// A hostname after @ must not qualify for the numeric source-location exception.
+const sourceLocation =
+  /(?<!@)\b[\w.-]{1,160}\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|toml|ini|xml|mdx?|rst|txt|html?|css|scss|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|vue|svelte|sh|ps1|sql):\d+(?:[-:]\d+)?(?=$|[\s\x60、。，；：！？（）()\[\],;!?{}“”‘’]|\.(?!\w))/
+const sensitivePair =
+  /(\b[\w.-]{0,64}(?:(?:api[_-]?)?key|token|secret|password|passwd|credential)[\w.-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/
+const locationOrPair = new RegExp(sourceLocation.source + '|' + sensitivePair.source, 'gi')
+
+const gitCommand =
+  /(?:^|[\r\n;&|])[ \t]*git[ \t]+(?:push|branch|checkout|switch|remote|fetch)(?:[ \t]+--?[\w-]+)*[ \t]*$/
+const sshRemote = /^git@[\w.-]+:[\w.-]+(?:\/[\w.-]+)+$/
+
 export function sanitizeActivityText(text: string) {
   const redacted = activityRedacted
   return text
@@ -78,9 +89,18 @@ export function sanitizeActivityText(text: string) {
     )
     .replace(/((?:bearer|basic|token)[ \t]+)(?!\[REDACTED\])[\w+/=.-]+/gi, '$1' + redacted)
     .replace(
-      /(\b[\w.-]{0,64}(?:(?:api[_-]?)?key|token|secret|password|passwd|credential)[\w.-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,
-      '$1' + redacted
+      /((?:^|\s)(?:--user(?:=|\s+)|-u(?:=|\s*)))(?:"(?:\\[^\r\n]|[^":\\\r\n])*:(?:\\[^\r\n]|[^"\\\r\n])*"?|'[^'\r\n]*:[^'\r\n]*'?|[^\s:]+:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"?|'[^'\r\n]*'?|\S+))/gi,
+      (match, prefix: string, offset: number, input: string) => {
+        if (
+          /^[ \t]-u[ \t]+$/.test(prefix) &&
+          sshRemote.test(match.slice(prefix.length)) &&
+          gitCommand.test(input.slice(0, offset))
+        )
+          return match
+        return prefix + redacted
+      }
     )
+    .replace(locationOrPair, (match, key: string | undefined) => (key ? key + redacted : match))
     .replace(
       /(--(?:[\w-]{1,64}-)?(?:api-?key|token|secret|password|passwd|credential)(?:=|[ \t]+))(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,
       '$1' + redacted
@@ -109,8 +129,8 @@ export function thinkingText(value: string) {
 // Keep the unfinished word and any credential clause until a safe boundary.
 // If an unresolved clause grows too long, fail closed for the rest of that line.
 const sensitive =
-  /(?:(?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/|authorization|cookie|bearer|basic|token|key|secret|password|passwd|credential)/i
-const openPrefix = /(?:bearer|basic|token|[:=])\s*$/i
+  /(?:(?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/|^git\b|(?:^|\s)(?:--user|-u)|authorization|cookie|bearer|basic|token|key|secret|password|passwd|credential)/i
+const openPrefix = /(?:--user|-u|bearer|basic|token|[:=])\s*$/i
 export function createThinkingStream() {
   let tail = '',
     discard = false
@@ -133,6 +153,9 @@ export function createThinkingStream() {
             marker >= 0 &&
             /\s$/.test(tail) &&
             !openPrefix.test(tail) &&
+            // Keep the Git subcommand until a possible -u argument is complete.
+            !/^git\s*$/.test(tail) &&
+            !gitCommand.test(tail) &&
             !/authorization|cookie|["']|(?:key|password|secret|credential)\s*$/i.test(tail)
           const cut = ended ? tail.length : before.lastIndexOf(' ') + 1
           if (cut) {

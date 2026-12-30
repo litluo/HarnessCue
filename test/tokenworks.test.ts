@@ -115,7 +115,14 @@ test('desktop discovery never scans bare dsh and preserves unverified installati
         run: async () => 'unrecognized'
       }
     )
-    assert.equal(paths.length, platform === 'darwin' ? 2 : platform === 'win32' ? 1 : 0)
+    assert.equal(paths.length, platform === 'darwin' ? 3 : platform === 'win32' ? 1 : 0)
+    if (platform === 'darwin')
+      assert.deepEqual(
+        paths,
+        ['USTC TokenWorks', '词元工坊', 'TokenWorks'].map(
+          (name) => '/Applications/' + name + '.app/Contents/Resources/runtime/cli/bin/dsh'
+        )
+      )
     assert.equal(result.status, paths.length ? 'unverified' : 'missing')
     for (const path of paths) assert.match(path, /tokenworks|词元工坊/i)
   }
@@ -608,7 +615,7 @@ test('macOS continues to second desktop when first candidate lacks bootstrap', a
       file: async (path) => ({ realPath: path, executable: true }),
       run: async (path, args) => {
         if (args.includes('--version')) return 'dsh 1.2.3'
-        return path.includes('TokenWorks.app')
+        return path.includes('/词元工坊.app')
           ? '- id: tokenworks-bootstrap\n  config: {routeId: campus}'
           : '- id: agent-default-model'
       }
@@ -616,10 +623,29 @@ test('macOS continues to second desktop when first candidate lacks bootstrap', a
   )
   assert.deepEqual(
     entry.candidates.map((c) => c.status),
-    ['unverified', 'ready']
+    ['unverified', 'ready', 'ready']
   )
   assert.equal(entry.status, 'ready')
   assert.equal(entry.path, entry.candidates[1].path)
   assert.equal(entry.preferenceError, null)
   assert.equal(entry.dshDefaultProvider, 'campus')
+})
+
+test('macOS prefers the USTC TokenWorks bundle when legacy names also work', async (t) => {
+  fixture(t)
+  const [entry] = await scanHarnesses(
+    {},
+    {
+      id: 'tokenworks',
+      platform: 'darwin',
+      file: async (path) => ({ realPath: path, executable: true }),
+      run: async (_, args) =>
+        args.includes('--version') ? 'dsh 1.2.3' : '- id: tokenworks-bootstrap\n  config: {}'
+    }
+  )
+  assert.equal(
+    entry.path,
+    '/Applications/USTC TokenWorks.app/Contents/Resources/runtime/cli/bin/dsh'
+  )
+  assert.equal(entry.status, 'ready')
 })

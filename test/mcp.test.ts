@@ -425,6 +425,9 @@ test('single status pages the full sanitized snapshot by code point within the e
     assert.equal(end.reply_total_chars, 200000 + Array.from(end.reply).length)
     assert.equal(end.reply_offset, 200000)
     assert.equal(end.reply_has_more, false)
+    const prefix = 'a'.repeat(16383) + '😀'
+    r.db.save({ ...task, task_id: 'boundary', reply: prefix + reply })
+    assert.equal(r.db.task('boundary', true)?.reply, prefix)
     r.db.save({ ...task, task_id: 'escaped', reply: '😀'.repeat(131072) })
     const [page] = await r.waitForTasks({ task_id: 'escaped', reply_length: 131072 })
     assert.ok(page.reply_has_more && page.reply?.isWellFormed() && page.reply.length > 0)

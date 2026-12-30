@@ -9,7 +9,11 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { setup } from './helpers.ts'
 import { Runner } from '../src/runner/index.ts'
 import { childEnvironment } from '../src/runner/environment.ts'
-import { sanitizeActivityText, streamMask } from '../src/adapters/redaction.ts'
+import {
+  createThinkingStream,
+  sanitizeActivityText,
+  streamMask
+} from '../src/adapters/redaction.ts'
 import { harnessAdapter } from '../src/adapters/registry.ts'
 
 test('custom MCP and inherited Copilot grants cannot enable writes', async (t) => {
@@ -349,5 +353,123 @@ test('plain stderr preserves boundaries and masks a key on its own line before p
     delete process.env.FIXTURE_STREAM
     db.close()
     await r.close()
+  }
+})
+
+test('redaction preserves numeric source locations but masks credential assignments', () => {
+  for (const ref of [
+    'tokenworks.ts:310',
+    'tokenworks.ts:111-138',
+    'src/adapters/tokenworks.ts:212:4',
+    'keymap.json:12',
+    '`src/tokenworks.ts:310`',
+    '(secret.md:10)',
+    'password.yaml:88',
+    'key.test.tsx:42'
+  ]) {
+    assert.equal(sanitizeActivityText(ref), ref)
+  }
+  for (const pair of [
+    'token: 123456',
+    'api_token=abc',
+    'token.ts=secret123',
+    'secret_key: 999999',
+    'tokenworks_token: 12345',
+    'token.ts: 123456',
+    'token.ts:123abc',
+    'token.ts:123=secret',
+    'secret.json:abc',
+    'token.ts=123'
+  ]) {
+    assert.match(sanitizeActivityText(pair), /\[REDACTED\]$/)
+  }
+})
+
+// These are synthetic userinfo and command arguments, never real credentials.
+test('authentication takes precedence over numeric source references', () => {
+  for (const input of [
+    'deploy@monkey.sh:12345',
+    'deploy@monkey.sh:"value 12345"',
+    'curl --user deploy@monkey.sh:12345 https://example.invalid',
+    'curl -u monkey.sh:12345',
+    'curl --user=token.ts:12345',
+    'curl -u "keymap.json:12345"',
+    'curl --user simple:12345'
+  ]) {
+    const output = sanitizeActivityText(input)
+    assert.doesNotMatch(output, /12345/)
+    assert.match(output, /\[REDACTED\]/)
+  }
+  const mask = streamMask()
+  assert.doesNotMatch(mask('curl --user ') + mask('monkey.sh:12345\n') + mask.flush(), /12345/)
+})
+test('Chinese and Markdown delimiters end source locations without swallowing following secrets', () => {
+  for (const ref of [
+    'src/adapters/tokenworks.ts:310、111-138',
+    '见 `src/adapters/tokenworks.ts:310`、说明',
+    'src/adapters/tokenworks.ts:310（详情）',
+    'token.ts:212:4。下一项',
+    'keymap.json:12、secret.md:34-56',
+    'token.ts:310[说明]'
+  ]) {
+    assert.equal(sanitizeActivityText(ref), ref)
+  }
+  assert.equal(
+    sanitizeActivityText('token.ts:310、api_token=abc'),
+    'token.ts:310、api_token=[REDACTED]'
+  )
+  for (const value of ['token.ts:secret123', 'token.ts=12345', 'token: 123456'])
+    assert.match(sanitizeActivityText(value), /\[REDACTED\]$/)
+})
+
+test('curl masks separately quoted passwords and whole quoted credentials across chunks', () => {
+  for (const input of [
+    'curl -u monkey.sh:"pass 12345"',
+    "curl --user deploy@monkey.sh:'pass 12345'",
+    'curl --user=token.ts:"pass 12345"',
+    'curl -u "monkey.sh:pass 12345"',
+    "curl --user='deploy@monkey.sh:pass 12345'",
+    'curl -u simple:"pass 12345"',
+    'curl -u "monkey.sh:pass\\"12345"',
+    'curl --user "deploy@monkey.sh:pass\\"12345"',
+    'curl --user="token.ts:pass\\"12345"'
+  ]) {
+    const expected = input.match(/^curl (?:-u |--user[ =])/)![0] + '[REDACTED]'
+    for (const text of [input, input.slice(0, -1)]) {
+      assert.equal(sanitizeActivityText(text), expected)
+      for (const factory of [streamMask, createThinkingStream]) {
+        const mask = factory()
+        assert.equal([...text].map(mask).join('') + mask.flush(), expected)
+        for (let i = 1; i < text.length; i++) {
+          const split = factory()
+          assert.equal(
+            split(text.slice(0, i)) + split(text.slice(i) + '\n') + split.flush(),
+            expected + '\n'
+          )
+        }
+      }
+    }
+  }
+})
+test('Git SSH remotes retain their repository paths', () => {
+  for (const remote of [
+    'git@github.com:litluo/HarnessCue.git',
+    'git@gitlab.example.com:group/repo.git'
+  ]) {
+    assert.equal(sanitizeActivityText(remote), remote)
+    for (const subcommand of ['push', 'branch', 'checkout', 'switch', 'remote', 'fetch']) {
+      const command = 'git ' + subcommand + ' -u ' + remote + ' main'
+      assert.equal(sanitizeActivityText(command), command)
+      const stream = createThinkingStream()
+      assert.equal([...command].map(stream).join('') + stream.flush(), command)
+    }
+    for (const prefix of [
+      'curl -u ',
+      'git push --user ',
+      'git push && curl -u ',
+      'git push\ncurl -u '
+    ]) {
+      assert.equal(sanitizeActivityText(prefix + remote), prefix + '[REDACTED]')
+    }
   }
 })

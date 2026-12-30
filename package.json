@@ -1,6 +1,6 @@
 {
   "name": "harnesscue",
-  "version": "0.2.0-rc.5",
+  "version": "0.2.0-rc.6",
   "description": "极简本地优先的多 Harness MCP 调度桥（HarnessCue）",
   "license": "Apache-2.0",
   "private": true,

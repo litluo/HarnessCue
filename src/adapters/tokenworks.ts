@@ -226,7 +226,7 @@ export const tokenworks: HarnessAdapter = {
             )
           ]
         : platform === 'darwin'
-          ? ['词元工坊', 'TokenWorks'].map(
+          ? ['USTC TokenWorks', '词元工坊', 'TokenWorks'].map(
               (name) => '/Applications/' + name + '.app/Contents/Resources/runtime/cli/bin/dsh'
             )
           : []

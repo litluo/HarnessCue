@@ -22,7 +22,7 @@
 - 实现 `stdio` MCP 服务端、双层防递归隔离、流式凭据脱敏、轻量 SQLite（`tasks` / `sessions` 含跨宿主租约与补偿）以及 7 个核心工具（`harness_list`、`harness_ask`、`harness_run`、`harness_start`、`harness_status`、`harness_cancel`、`harness_sessions`）。
 - 补齐 59 项契约/安全/恢复/并发测试与 `cli --doctor` 环境诊断（真机已探测就绪 Codex、Claude Code、DSH、Antigravity）。
 
-## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.5` 快速模式与文档完善）
+## Phase 2 · `v0.2` 日常体验与可观测性（当前进入 `v0.2.0-rc.6` 兼容性与看板修复）
 
 ### 阶段 `2A` · 内置实时状态看板（MCP Apps）+ 一键接入与使用指南（已完成）
 
@@ -67,10 +67,14 @@
 - 引入通用的按需可见（`optional`）Harness 机制：默认隐藏未安装的可选衍生 Harness，仅在探测到本机安装或显式配置入口时出现在 `harness_list`、看板与 `--doctor` 中。
 - 复用 DSH 适配器底层能力，新增可选的 USTC 词元工坊（`tokenworks`）适配器：隔离数据目录与配置覆盖、异步就绪等待防 `NOT_READY` 竞态、离线目录解析模型与思考强度，完整支持 `text` / `read` / `write` / `worktree` / 会话复用。
 
-### `v0.2.0-rc.5` 快速模式与文档完善（进行中）
+### `v0.2.0-rc.5` 快速模式与文档完善（已完成）
 
 - 为委派工具增加 `fast`，首期适配 Codex，在进程与会话复用时区分开启、关闭和省略。
 - 补充入口扫描范围和官方链接，统一 USTC 词元工坊展示名。
+
+### `v0.2.0-rc.6` 兼容性与看板修复（进行中）
+
+- 修复 macOS 的 USTC 词元工坊入口探测、源码行号误脱敏和长回复预览截断，完善多步用量统计及看板升级提示。
 
 ## Phase 3 · `v0.3+` 按需扩展（审慎评估）
 

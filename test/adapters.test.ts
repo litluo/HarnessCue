@@ -324,3 +324,78 @@ test('Windows sandbox diagnostics preserve probe and script restrictions on ever
   assert.match(await inspect('C:/bin/blocked.exe'), /EPERM.*管道/)
   assert.equal(probes, 1)
 })
+
+for (const harness of ['dsh', 'tokenworks'] as const)
+  test(harness + ' sums complete per-step counters once within a turn', () => {
+    const parse = (...rows: unknown[]) =>
+      extractUsage(harness, rows.map((row) => JSON.stringify(row)).join('\n'))
+    const step = (step: number, input: number, turn = 1) => ({
+      type: 'status',
+      phase: 'step_end',
+      step,
+      turn,
+      usage: { inputTokens: input, outputTokens: 3 }
+    })
+    const first = step(1, 5),
+      second = step(2, 7)
+    const final = { type: 'final', reason: { kind: 'completed' } }
+    const end = { type: 'status', phase: 'turn_end', turn: 1 }
+    assert.deepEqual(parse(step(1, 2), first, first, second, end, final), {
+      inputTokens: 12,
+      outputTokens: 6
+    })
+    assert.deepEqual(parse(first, { ...second, usage: { input: 7 } }, final), { inputTokens: 12 })
+    assert.deepEqual(parse(first, second, { ...final, usage: { totalTokens: 40 } }), {
+      totalTokens: 40
+    })
+    assert.equal(parse(first, step(2, 7, 2), final), null)
+    assert.equal(parse(first, second, { ...end, turn: 2 }, final), null)
+    assert.deepEqual(
+      parse(
+        { ...first, usage: { cacheReadTokens: 2, totalTokens: 8 } },
+        { ...second, usage: { cacheReadTokens: 3, totalTokens: 10 } },
+        final
+      ),
+      { cachedInputTokens: 5, totalTokens: 18 }
+    )
+    assert.equal(parse(first, second, { ...final, num_turns: 2 }), null)
+    assert.equal(parse(first, second, { ...step(3, 0), usage: undefined }, final), null)
+    assert.equal(parse(first, second, { ...end, usage: { input: 12 } }, final), null)
+    assert.equal(parse(first, { ...second, turn: undefined }, final), null)
+    assert.equal(parse(first, second, { ...second, phase: 'step_start', step: 3 }, final), null)
+  })
+
+for (const harness of ['dsh', 'tokenworks'] as const)
+  test(harness + ' isolates session usage and requires contiguous normalized steps', () => {
+    const parse = (...events: unknown[]) =>
+      extractUsage(harness, events.map((e) => JSON.stringify(e)).join('\n'))
+    const session = { type: 'session', sessionId: 'A' }
+    const final = { type: 'final', sessionId: 'A' }
+    const step = (step: unknown, input: number) => ({
+      type: 'status',
+      phase: 'step_end',
+      step,
+      turn: 1,
+      usage: { input }
+    })
+    const first = step(1, 2),
+      second = step(2, 4)
+    assert.deepEqual(parse(session, first, step('1', 3), second, final), { inputTokens: 7 })
+    assert.deepEqual(parse(first, step('1', 3), final), { inputTokens: 3 })
+    assert.equal(parse(session, first, step(3, 9), final), null)
+    assert.equal(parse(session, second, final), null)
+    for (const invalid of [0, -1, 1.2, '1.0', 'a', '', Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(parse(session, first, step(invalid, 5), second, final), null)
+    }
+    const foreign = { ...session, sessionId: 'B' }
+    const totals = { ...final, usage: { totalTokens: 40 } }
+    assert.equal(parse(session, first, foreign, second, final), null)
+    assert.equal(parse(session, first, { ...second, sessionId: 'B' }, final), null)
+    assert.equal(parse(session, first, second, { ...final, sessionId: 'B' }), null)
+    assert.equal(parse(session, first, second, { ...totals, sessionId: 'B' }), null)
+    assert.equal(
+      parse(session, first, foreign, second, { type: 'final', usage: { input: 22 } }),
+      null
+    )
+    assert.deepEqual(parse(session, first, foreign, second, totals), { totalTokens: 40 })
+  })

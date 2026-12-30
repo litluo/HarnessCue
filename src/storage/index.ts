@@ -11,6 +11,16 @@ import { inactive, registerOwner, retireOwner } from './owner.ts'
 import { acquire, release, matching, type Lease } from './sessions.ts'
 import { boundedTasks, safeTask, statusBudget } from './tasks.ts'
 
+function replyPreview(reply: string) {
+  let end = 0,
+    remaining = 16384
+  for (const char of reply) {
+    end += char.length
+    if (--remaining === 0) break
+  }
+  return reply.slice(0, end)
+}
+
 // Count Unicode code points without expanding a multi-MiB snapshot into an array.
 export function replyPage(
   task: Task,
@@ -208,7 +218,7 @@ export class Storage {
         ? JSON.stringify({
             ...safe,
             truncated: true,
-            reply: safe.reply?.slice(0, 16384),
+            reply: safe.reply && replyPreview(safe.reply),
             activity: safe.activity?.slice(-8),
             error: safe.error?.slice(0, 1024)
           })

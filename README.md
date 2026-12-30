@@ -1,6 +1,6 @@
 # HarnessCue
 
-**v0.2.0-rc.5** · [Apache-2.0](LICENSE)
+**v0.2.0-rc.6** · [Apache-2.0](LICENSE)
 
 在你常用的 AI 编程客户端里，通过一个本地 MCP 服务，把审阅、问答或开发任务交给另一款已登录的编程助手。
 

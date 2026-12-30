@@ -42,6 +42,32 @@ function validId(value: unknown): value is string | number {
     : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
+function stepNumber(value: unknown) {
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
+
+// DSH headless resets its usage accumulator after each step_end. Only sum
+// counters reported by every distinct step of one identified turn.
+function stepTotals(steps: Map<number, TokenUsage | null>) {
+  const total: TokenUsage = {}
+  counter: for (const key of [
+    'inputTokens',
+    'cachedInputTokens',
+    'outputTokens',
+    'totalTokens'
+  ] as const) {
+    let sum = 0
+    for (const step of steps.values()) {
+      const value = step?.[key]
+      if (value === undefined) continue counter
+      sum += value
+    }
+    if (Number.isSafeInteger(sum)) total[key] = sum
+  }
+  return total
+}
+
 export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | null {
   const usage: TokenUsage = {}
   const totals: TokenUsage = {}
@@ -50,19 +76,26 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
     let previous: unknown
     return (id: unknown) => {
       const key = id ?? Symbol()
-      if (previous !== undefined && key !== previous) multiple = true
+      const changed = previous !== undefined && key !== previous
+      if (changed) multiple = true
       previous = key
+      return changed
     }
   }
   const observe = identityObserver()
+  const steps = new Map<number, TokenUsage | null>()
   const observeTurn = identityObserver()
+  let canSum = true
+  // A mixed stream may only report a final snapshot explicitly tied to its first session.
+  let sessionId: string | number | undefined
+  let mixedSessions = false
+  let matchingFinal: TokenUsage | null = null
   for (const line of stdout.split(/\r?\n/)) {
     const event = activityObject(line)
     let raw: unknown
     let observeId: unknown
-    let turnKey: string | undefined
+    let step: number | undefined
     let stepEnd = false
-    let turnEnd = false
     let final = false
     switch (harness) {
       case 'codex': {
@@ -104,18 +137,35 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
       case 'tokenworks':
       case 'dsh': {
         final = event.type === 'final'
-        stepEnd =
-          event.type === 'step_end' || (event.type === 'status' && event.phase === 'step_end')
-        turnEnd =
-          event.type === 'turn_end' || (event.type === 'status' && event.phase === 'turn_end')
-        if (final || stepEnd || turnEnd || event.type === 'usage') {
+        const session = event.sessionId ?? event.session_id
+        if (validId(session)) {
+          sessionId ??= session
+          if (session !== sessionId) mixedSessions = true
+        }
+        const phase = event.type === 'status' ? event.phase : event.type
+        stepEnd = phase === 'step_end'
+        step = stepNumber(event.step)
+        const turnEnd = phase === 'turn_end'
+        if (final || stepEnd || turnEnd || event.type === 'usage')
+          raw = event.usage ?? fields(event.reason).usage ?? fields(event.result).usage
+        if (
+          !final &&
+          (stepEnd || turnEnd || phase === 'step_start' || phase === 'turn_start' || raw)
+        ) {
           const turn = event.turn_id ?? event.turnId ?? event.turn
+          let turnKey: string | undefined
           if (validId(turn)) {
             turnKey = 'turn:' + JSON.stringify(turn)
             if (!stepEnd) observeId = turnKey
-            else if (validId(event.step)) observeId = 'step:' + JSON.stringify([turn, event.step])
+            else if (step !== undefined) observeId = 'step:' + JSON.stringify([turn, step])
           }
-          raw = event.usage ?? fields(event.reason).usage ?? fields(event.result).usage
+          if (observeTurn(turnKey) || !turnKey) canSum = false
+          if (stepEnd || phase === 'step_start') {
+            if (step === undefined) {
+              canSum = false
+              multiple = true
+            } else if (!steps.has(step)) steps.set(step, null)
+          }
         }
         break
       }
@@ -128,19 +178,30 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
         break
     }
     const turns = event.num_turns
-    if (final && typeof turns === 'number' && Number.isSafeInteger(turns) && turns > 1)
+    if (final && typeof turns === 'number' && Number.isSafeInteger(turns) && turns > 1) {
       multiple = true
-    const snapshot = raw && counters(raw)
-    // A counterless turn closure identifies its turn, but adds no second snapshot.
+      canSum = false
+    }
+    const snapshot = raw ? counters(raw) : null
+    if (final && sessionId !== undefined) {
+      matchingFinal = (event.sessionId ?? event.session_id) === sessionId ? snapshot : null
+    }
+    // Never mix step totals with streamed, turn-level or session-level snapshots.
     if (!final) {
-      if ((harness === 'dsh' || harness === 'tokenworks') && (stepEnd || turnEnd || snapshot))
-        observeTurn(turnKey)
+      if (stepEnd && canSum && step !== undefined) steps.set(step, snapshot)
+      else if (snapshot && (harness === 'dsh' || harness === 'tokenworks')) canSum = false
       if (stepEnd || snapshot) observe(observeId)
     }
     if (snapshot) Object.assign(final ? totals : usage, snapshot)
   }
+  if (mixedSessions) return matchingFinal
+  // Positive, unique step numbers must cover the entire range 1..size.
+  for (let i = 1; i <= steps.size; i++)
+    if (!steps.has(i)) return Object.keys(totals).length ? totals : null
   // A single turn can fill gaps in a terminal snapshot. Never mix one
   // message's counters into an aggregate covering multiple turns.
-  const result = multiple ? totals : { ...usage, ...totals }
+  if (canSum && steps.size > 1 && !Object.keys(totals).length)
+    Object.assign(totals, stepTotals(steps))
+  const result = multiple || steps.size > 1 ? totals : { ...usage, ...totals }
   return Object.keys(result).length ? result : null
 }

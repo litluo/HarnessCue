@@ -36,17 +36,54 @@ function theme(ctx?: Partial<McpUiHostContext>) {
   if (ctx?.theme) applyDocumentTheme(ctx.theme)
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables)
 }
+function compareVersions(a: string, b: string) {
+  const parse = (value: string) => {
+    const match =
+      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.exec(
+        value
+      )
+    if (!match) return
+    const pre = match[4]?.split('.')
+    if (pre?.some((part) => /^0\d+$/.test(part))) return
+    return { core: match.slice(1, 4), pre }
+  }
+  const left = parse(a),
+    right = parse(b)
+  if (!left || !right) return 0
+  for (let i = 0; i < 3; i++)
+    if (left.core[i] !== right.core[i]) return BigInt(left.core[i]) > BigInt(right.core[i]) ? 1 : -1
+  if (!left.pre || !right.pre) return Number(!left.pre) - Number(!right.pre)
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i++) {
+    const x = left.pre[i],
+      y = right.pre[i]
+    if (x === y) continue
+    const nx = /^\d+$/.test(x),
+      ny = /^\d+$/.test(y)
+    if (nx !== ny) return nx ? -1 : 1
+    return (nx ? BigInt(x) > BigInt(y) : x > y) ? 1 : -1
+  }
+  return left.pre.length - right.pre.length
+}
 function mismatchedVersion() {
   const version = data?.serverVersion
   return version && version !== appVersion ? version : undefined
 }
 function message(text = '') {
   const version = mismatchedVersion()
-  const warning = version
-    ? `当前看板版本（${appVersion}）与后台 MCP 服务版本（${version}）不一致，请在宿主中重载 MCP 服务或重新打开看板。`
-    : ''
-  notice.textContent = [text, warning].filter(Boolean).join(' ')
-  notice.hidden = !notice.textContent
+  let warning = ''
+  if (version) {
+    const order = compareVersions(appVersion, version)
+    const advice =
+      order > 0
+        ? '后台服务较旧，请在宿主中重载 MCP 服务或重启客户端。'
+        : order < 0
+          ? '看板页面较旧，请关闭并重新打开看板。'
+          : '请在宿主中重载 MCP 服务或重新打开看板。'
+    warning = `当前看板版本（${appVersion}）与后台 MCP 服务版本（${version}）不一致，${advice}`
+  }
+  const next = [text, warning].filter(Boolean).join(' ')
+  if (notice.textContent !== next) notice.textContent = next
+  if (notice.hidden !== !next) notice.hidden = !next
 }
 function fail(error: unknown) {
   message(error instanceof Error ? error.message : '请求失败，请手动刷新。')
@@ -80,8 +117,8 @@ function confirmAction(text: string, run: () => void) {
   if (busy || stopped) return
   dialog.querySelector('p')!.textContent = text
   dialog.querySelector<HTMLButtonElement>('#proceed')!.onclick = () => {
-    dialog.close()
     run()
+    dialog.close()
   }
   dialog.showModal()
   schedule()
@@ -261,7 +298,11 @@ for (const node of tabs)
 auto.onchange = schedule
 refreshButton.onclick = () => void refresh()
 document.querySelector<HTMLButtonElement>('#back')!.onclick = () => dialog.close()
-dialog.onclose = schedule
+dialog.onclose = () => {
+  if (!document.hidden && auto.checked && connected && !stopped && !busy && !dialog.open)
+    void refresh()
+  else schedule()
+}
 document.addEventListener('visibilitychange', () => {
   schedule()
   if (!document.hidden && auto.checked && !dialog.open) void refresh()

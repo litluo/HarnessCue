@@ -15,6 +15,7 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
     classList = { add() {} }
     dataset: Record<string, string> = {}
     textContent = ''
+    checked = false
     hidden = false
     open = false
     disabled = false
