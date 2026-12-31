@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { NetworkFailure } from '../adapters/network.ts'
 import { safeTempRoot } from './scratch.ts'
 import { CodexPool } from './codex-pool.ts'
 import { join } from 'node:path'
@@ -20,6 +22,8 @@ import {
   codexTransport,
   concurrency,
   delegation,
+  networkTimeout,
+  networkRetryMax,
   idleTimeout,
   queuedLimit,
   queuedPromptBytes
@@ -43,9 +47,11 @@ type Job = {
   lock?: string
   plan?: WorktreePlan
   timer?: NodeJS.Timeout
+  networkTimer?: NodeJS.Timeout
+  retryMax: number
   idleTimer?: NodeJS.Timeout
   appServer: boolean
-  cause?: 'cancelled' | 'interrupted' | 'timeout' | 'idle'
+  cause?: 'cancelled' | 'interrupted' | 'timeout' | 'idle' | 'network'
   done: Promise<Task>
   finish: (task: Task) => void
 }
@@ -121,6 +127,8 @@ export class Runner {
     if (mode === 'write') this.db.reconcileDeadOwners()
     const appServer = harness === 'codex' && codexTransport() === 'app-server'
     const ephemeral = resolveEphemeral(input, appServer)
+    const network_timeout_sec = networkTimeout(input.network_timeout_sec)
+    const retryMax = networkRetryMax()
     const idle_timeout_sec = idleTimeout(input.idle_timeout_sec)
     if (
       !input.prompt.trim() ||
@@ -212,7 +220,8 @@ export class Runner {
     })
     const job = {
       task,
-      input: { ...input, ephemeral, idle_timeout_sec },
+      retryMax,
+      input: { ...input, ephemeral, idle_timeout_sec, network_timeout_sec },
       lock,
       controller,
       done,
@@ -311,7 +320,48 @@ export class Runner {
     let seq = 0
     const writeRoot = job.plan?.summary.worktree_path ?? task.cwd
     let tree: TreeRecord | undefined
+    let sandbox = false,
+      failures = 0
+    const networkPhase = '网络异常，正在重连…'
     const turn: Turn = {
+      onToolFailure: () => {
+        failures++
+      },
+      onSandboxFailure: () => {
+        sandbox = true
+      },
+      onNetworkIssue: (detail) => {
+        if (job.cause) return
+        const old = task.network_issue
+        const now = Date.now()
+        task.network_issue = {
+          degraded: true,
+          retries: (old?.retries ?? 0) + 1,
+          since: old?.degraded ? old.since : now,
+          last_message: detail
+        }
+        task.phase = networkPhase
+        if (old?.degraded) return
+        if (input.network_timeout_sec)
+          job.networkTimer = setTimeout(
+            () => this.stop(job, 'network'),
+            input.network_timeout_sec * 1000
+          )
+        task.activity!.push({
+          kind: 'phase',
+          label: networkPhase,
+          seq: ++seq,
+          at: new Date().toISOString()
+        })
+        if (task.activity!.length > 64) task.activity!.shift()
+      },
+      onNetworkRecovered: () => {
+        if (job.cause || !task.network_issue?.degraded) return
+        clearTimeout(job.networkTimer)
+        job.networkTimer = undefined
+        task.network_issue.degraded = false
+        task.phase = '网络已恢复'
+      },
       pool: job.appServer ? this.codexPool : undefined,
       leaseValid: () => !turn.lease || this.db.ownsLease(turn.lease),
       pulse: () => {
@@ -369,14 +419,26 @@ export class Runner {
         task.effective_mode === 'text'
           ? [entry]
           : await scan.workspace([entry], turn.workspace ?? task.cwd, controller.signal)
-      await execute(task, input, catalog, turn, controller.signal, (event) => {
-        const events = task.activity!
-        const summary = bounded(event)
-        task.phase = summary.label
-        events.push({ ...summary, seq: ++seq, at: new Date().toISOString() })
-        if (events.length > 64) events.shift()
-      })
+      for (let retry = 0; ; retry++) {
+        try {
+          await execute(task, input, catalog, turn, controller.signal, (event) => {
+            const events = task.activity!
+            const summary = bounded(event)
+            if (!task.network_issue?.degraded) task.phase = summary.label
+            events.push({ ...summary, seq: ++seq, at: new Date().toISOString() })
+            if (events.length > 64) events.shift()
+          })
+          break
+        } catch (error) {
+          if (!(error instanceof NetworkFailure) || job.cause) throw error
+          if (!task.network_issue?.degraded) turn.onNetworkIssue?.('网络连接失败')
+          if (task.mode === 'write' || task.cleanup_incomplete || retry >= job.retryMax) throw error
+          const wait = Math.min(60000, 3000 * 2 ** retry * (1 + Math.random() * 0.2))
+          await delay(wait, undefined, { signal: controller.signal })
+        }
+      }
       controller.signal.throwIfAborted()
+      turn.onNetworkRecovered?.()
       task.status = 'succeeded'
     } catch (error) {
       if (error instanceof GitStopped && error.incomplete) {
@@ -385,18 +447,21 @@ export class Runner {
       }
       task.status = job.cause === 'cancelled' || job.cause === 'interrupted' ? job.cause : 'failed'
       task.error =
-        job.cause === 'idle'
-          ? '任务空闲超时（连续 ' + input.idle_timeout_sec + ' 秒无输出），已请求终止。'
-          : job.cause === 'timeout'
-            ? '任务超时，已请求终止。'
-            : job.cause
-              ? task.cleanup_incomplete
-                ? '已请求停止，未确认进程树清理完成。'
-                : '任务已停止。'
-              : error instanceof DomainError
-                ? sanitizeActivityText(error.message)
-                : '执行失败，请检查本地环境与入口。'
+        job.cause === 'network'
+          ? '网络持续中断或重连超过 ' + input.network_timeout_sec + ' 秒，已请求终止。'
+          : job.cause === 'idle'
+            ? '任务空闲超时（连续 ' + input.idle_timeout_sec + ' 秒无输出），已请求终止。'
+            : job.cause === 'timeout'
+              ? '任务超时，已请求终止。'
+              : job.cause
+                ? task.cleanup_incomplete
+                  ? '已请求停止，未确认进程树清理完成。'
+                  : '任务已停止。'
+                : error instanceof DomainError
+                  ? sanitizeActivityText(error.message)
+                  : '执行失败，请检查本地环境与入口。'
     } finally {
+      clearTimeout(job.networkTimer)
       turn.stopIdle?.()
       if (job.plan && tree) {
         const terminal = task.status
@@ -413,12 +478,22 @@ export class Runner {
           signal
         )
         task.status =
-          job.cause === 'timeout' || job.cause === 'idle' ? 'failed' : (job.cause ?? terminal)
+          job.cause === 'network' || job.cause === 'timeout' || job.cause === 'idle'
+            ? 'failed'
+            : (job.cause ?? terminal)
         if (job.cause && !task.error)
           task.error = job.cause === 'timeout' ? '任务超时。' : '任务已停止。'
         if (task.cleanup_incomplete && !this.blockedWrites.has(writeRoot))
           turn.blockWrite?.(task.warning ?? '工作树进程清理未确认。', undefined)
       }
+      const warnings = [task.warning]
+      if (turn.redactions)
+        warnings.push('回复内容触发了 ' + turn.redactions + ' 处脱敏替换，若包含源码片段请核对。')
+      if (task.status === 'succeeded') {
+        if (sandbox) warnings.push('Windows 沙箱初始化失败，请检查日志或改用 text 模式。')
+        if (failures) warnings.push('存在 ' + failures + ' 次命令/工具执行失败，请核对活动流。')
+      }
+      if (warnings.length > 1) task.warning = warnings.filter(Boolean).join(' ')
       clearTimeout(job.timer)
       this.db.flushLeases()
       if (turn.lease && !this.db.finishLease(turn.lease, turn.next)) {
@@ -485,6 +560,7 @@ export class Runner {
   private stop(job: Job, cause: Job['cause'] = 'cancelled') {
     if (job.cause) return job.done
     job.cause = cause
+    clearTimeout(job.networkTimer)
     clearTimeout(job.timer)
     clearTimeout(job.idleTimer)
     job.controller.abort()

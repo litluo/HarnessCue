@@ -30,6 +30,10 @@ function button(label: string, action: () => void, cls = '') {
   node.onclick = action
   return node
 }
+function networkBadge(node: HTMLElement, task: Task) {
+  if (task.status === 'running' && task.network_issue?.degraded)
+    node.append(el('span', 'badge queued', '网络重连中（' + task.network_issue.retries + ' 次）'))
+}
 function badge(state: string) {
   return el('span', 'badge ' + state, labels[state] ?? state)
 }
@@ -174,6 +178,7 @@ export function tasks(
       ),
       el('span', 'meta', usage(task))
     )
+    networkBadge(item, task)
     list.append(item)
   }
   if (!rows.length) list.append(el('p', 'empty', '暂无任务'))
@@ -191,6 +196,7 @@ export function tasks(
     return section
   }
   const title = row(el('h2', '', harnessNames[current.harness]), badge(current.status))
+  networkBadge(title, current)
   if (active(current)) title.append(button('取消任务', () => cancel(current.task_id), 'danger'))
   const mode = current.mode === current.effective_mode ? modeNames[current.mode] : '只读 → 纯文本'
   panel.append(

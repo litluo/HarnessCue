@@ -1,14 +1,34 @@
-import { flushActivity } from '../adapters/activity.ts'
+import {
+  classifyOutput,
+  networkSignal,
+  failedSandboxOutput,
+  sandboxFailure,
+  systemSandboxFailure,
+  toolFailed,
+  toolResults
+} from '../adapters/network.ts'
+import { activityObject, flushActivity } from '../adapters/activity.ts'
 import { spawn } from 'node:child_process'
 import { streamMask, createPrivateKeyMasker, type ActivityInput } from '../adapters/redaction.ts'
 import { executableCommand, stopTree } from '../adapters/shared.ts'
 import { DomainError } from '../adapters/utils.ts'
-import type { HarnessAdapter, PreparedCall, InvocationResult } from '../adapters/types.ts'
+import type {
+  ExecutionObservers,
+  HarnessAdapter,
+  PreparedCall,
+  InvocationResult
+} from '../adapters/types.ts'
 type Emit = (event: ActivityInput) => void
 function activityLines(
   adapter: HarnessAdapter,
   stream: 'stdout' | 'stderr',
   emit: Emit,
+  observe: (
+    line: string,
+    stream: 'stdout' | 'stderr',
+    partial: boolean,
+    alreadyReported: boolean
+  ) => boolean,
   onLine?: (line: string) => void
 ) {
   const structured = stream === 'stdout' && adapter.streamJson
@@ -16,36 +36,33 @@ function activityLines(
   // whole line before truncating its display, even if a key marker is far in.
   const limit = structured ? 64 * 1024 : 1024 * 1024
   const recent = new Set<string>()
-  let chunks: Buffer[] = [],
-    bytes = 0,
-    overflow = false
+  let chunks: Buffer[] = []
+  let bytes = 0
+  let partial = '',
+    json = false,
+    observedIssue = false
   const structuredMasker = structured ? createPrivateKeyMasker() : undefined
   const maskKeyLine = streamMask()
   function add(part: Buffer) {
-    if (overflow || !part.length) return
-    if (bytes + part.length > limit) {
-      if (!structured) {
-        const available = limit - bytes
-        if (available > 0) chunks.push(part.subarray(0, available))
-      }
-      overflow = true
-      return
-    }
+    if (!part.length) return
     chunks.push(part)
     bytes += part.length
   }
   function send(terminated: boolean) {
-    if (overflow && structured) {
+    // Input is already bounded by invoke's 8 MiB stdout / 1 MiB stderr cap.
+    const line = Buffer.concat(chunks).toString('utf8')
+    if (terminated) onLine?.(line)
+    const noise = observe(line, stream, false, observedIssue)
+    if (structured && bytes > limit) {
       structuredMasker?.taint()
     } else {
-      const line = Buffer.concat(chunks).toString('utf8')
-      if (terminated) onLine?.(line)
       const log = !structured && adapter.logPrefix ? line.replace(adapter.logPrefix, '[$1] ') : line
       const lines = structured ? [line] : maskKeyLine(terminated ? log + '\n' : log).split('\n')
       for (const visible of lines)
         if (!adapter.ignoreLine?.test(visible))
           for (const event of adapter.parseStreamLine?.(visible, stream, structuredMasker?.mask) ??
             []) {
+            if (noise) continue
             if (!structured) {
               const key = event.label + '\0' + (event.detail ?? '')
               if (recent.has(key)) continue
@@ -57,23 +74,44 @@ function activityLines(
     }
     chunks = []
     bytes = 0
-    overflow = false
+    partial = ''
+    json = false
+    observedIssue = false
   }
   function write(chunk: Buffer) {
-    let from = 0,
-      end = chunk.indexOf(0x0a)
-    while (end !== -1) {
+    let from = 0
+    for (let end = 0; end < chunk.length; end++) {
+      if (chunk[end] !== 10 && chunk[end] !== 13) continue
       add(chunk.subarray(from, end))
-      send(true)
+      if (bytes) send(true)
       from = end + 1
-      end = chunk.indexOf(0x0a, from)
     }
-    add(chunk.subarray(from))
+    const tail = chunk.subarray(from)
+    if (!tail.length) return
+    const fragment = tail.toString()
+    if (!bytes) json = Boolean(structured && fragment.trimStart().startsWith('{'))
+    add(tail)
+    if (observedIssue) {
+      if (networkSignal(fragment)) observe(fragment, stream, true, false)
+      return // Only a new line can signal recovery.
+    }
+    // Inspect split transport markers without repeatedly decoding an entire growing line.
+    if (json) {
+      if (bytes <= limit && fragment.trimEnd().endsWith('}'))
+        observedIssue ||= observe(Buffer.concat(chunks).toString(), stream, true, false)
+      return
+    }
+    const window = partial + fragment
+    // Keep a short suffix only to recognize diagnostics split across writes.
+    const sample = networkSignal(window) ? window : fragment
+    const issue = observe(sample, stream, true, false)
+    observedIssue ||= issue
+    partial = issue ? '' : window.slice(-128)
   }
   return {
     write,
     end() {
-      if (bytes || overflow) send(false)
+      if (bytes) send(false)
       const rest = structuredMasker
         ? flushActivity(structuredMasker.mask)
         : maskKeyLine
@@ -100,7 +138,8 @@ export function invoke(
   onWarning: (text: string, pid: number | undefined) => void,
   onLaunch?: () => void,
   pulse?: () => void,
-  stdinReady?: PreparedCall['stdinReady']
+  stdinReady?: PreparedCall['stdinReady'],
+  observers: ExecutionObservers = {}
 ) {
   const { command, args, script } = executableCommand(path, flags)
   return new Promise<InvocationResult>((resolve, reject) => {
@@ -138,15 +177,48 @@ export function invoke(
         child.stdin.end(input, 'utf8')
     }
     child.once('exit', cancelInput)
-    const stdout =
-      adapter.parseStreamLine || stdinReady
-        ? activityLines(adapter, 'stdout', onActivity, (line) => {
-            if (pending && stdinReady?.pattern.test(line)) sendInput()
-          })
-        : undefined
-    const stderr = adapter.parseStreamLine
-      ? activityLines(adapter, 'stderr', onActivity)
-      : undefined
+    function observe(
+      line: string,
+      stream: 'stdout' | 'stderr',
+      partial: boolean,
+      alreadyReported: boolean
+    ) {
+      if (!line.trim()) return false
+      const event =
+        stream === 'stdout' && adapter.streamJson && line.trimStart().startsWith('{')
+          ? activityObject(line)
+          : undefined
+      if (!partial) {
+        const results = event ? toolResults(event) : []
+        for (const result of results) {
+          if (toolFailed(result)) observers.onToolFailure?.()
+          if (failedSandboxOutput(result)) observers.onSandboxFailure?.()
+        }
+        if (
+          stream === 'stderr'
+            ? sandboxFailure.test(line)
+            : event && !results.length && systemSandboxFailure(event)
+        )
+          observers.onSandboxFailure?.()
+      }
+      if (alreadyReported) return true
+      if (adapter.ignoreLine?.test(line)) return false
+      const observed = classifyOutput(line, event)
+      if (observed.kind === 'issue') {
+        observers.onNetworkIssue?.(observed.detail)
+        return true
+      }
+      if (partial && !event && 'reconnecting'.startsWith(line.trim().toLowerCase())) return false
+      if (observed.kind === 'progress') {
+        pulse?.()
+        observers.onNetworkRecovered?.()
+      }
+      return false
+    }
+    const stdout = activityLines(adapter, 'stdout', onActivity, observe, (line) => {
+      if (pending && stdinReady?.pattern.test(line)) sendInput()
+    })
+    const stderr = activityLines(adapter, 'stderr', onActivity, observe)
     let outputBytes = 0,
       errorBytes = 0,
       stopped: DomainError | undefined,
@@ -171,16 +243,14 @@ export function invoke(
     signal.addEventListener('abort', abort, { once: true })
     child.stdout.on('data', (b: Buffer) => {
       if (stopped) return
-      pulse?.()
       outputBytes += b.length
       if ((adapter.streamJson ? outputBytes : outputBytes + errorBytes) > limit * 1024 * 1024)
         return stop(new DomainError('Harness 输出超过 ' + limit + ' MiB，已终止。'))
       output.push(b)
-      stdout?.write(b)
+      stdout.write(b)
     })
     child.stderr.on('data', (b: Buffer) => {
       if (stopped) return
-      pulse?.()
       errorBytes += b.length
       if ((adapter.streamJson ? errorBytes : outputBytes + errorBytes) > 1024 * 1024)
         return stop(
@@ -189,7 +259,7 @@ export function invoke(
           )
         )
       errors.push(b)
-      stderr?.write(b)
+      stderr.write(b)
     })
     child.stdin.on('error', () => {
       if (pending && stdinReady) stop(new DomainError('Harness 输入管道已关闭，无法等待就绪。'))
@@ -204,8 +274,8 @@ export function invoke(
       await treeStopping
       if (stopped) reject(stopped)
       else {
-        stdout?.end()
-        stderr?.end()
+        stdout.end()
+        stderr.end()
         function transcript(chunks: Buffer[]) {
           const text = Buffer.concat(chunks).toString('utf8')
           return adapter.ignoreLine

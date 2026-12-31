@@ -1,3 +1,4 @@
+import { NetworkFailure, retryableFailure, withoutSourceLocations } from './network.ts'
 import { record } from '../harnesses/models.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { posix, win32 } from 'node:path'
@@ -175,14 +176,22 @@ export const emptyCatalog = (): Catalog => ({
   cliEfforts: [],
   configuredModel: null
 })
-function classifiedFailure(diagnostics: string) {
+// Keep structured status fields alongside their message when adapting provider errors.
+export function diagnosticStatus({ status, statusCode, code }: Record<string, unknown>) {
+  return Object.entries({ status, statusCode, code })
+    .filter(([, v]) => typeof v === 'string' || typeof v === 'number')
+    .map(([key, v]) => key + ' ' + v)
+    .join(' ')
+}
+function classifiedFailure(raw: string) {
+  const diagnostics = withoutSourceLocations(raw)
   if (
-    /401|403|authentication|unauthorized|not logged in|login required|invalid api key|missing_credential|no api key/i.test(
+    /\b(?:401|403)\b|authentication|unauthorized|not logged in|login required|invalid api key|missing_credential|no api key/i.test(
       diagnostics
     )
   )
     return new DomainError('认证或授权失败，请在本机 CLI 中检查登录状态及模型权限。')
-  if (/429|rate.limit|quota|insufficient.credit/i.test(diagnostics))
+  if (/\b429\b|rate.limit|quota|insufficient.credit/i.test(diagnostics))
     return new DomainError('提供方报告限流或额度不足。')
   if (
     /UNSUPPORTED_REASONING_EFFORT|conflicts with\s+--effort|--effort\s+is not supported|invalid model selection/i.test(
@@ -205,6 +214,7 @@ function classifiedFailure(diagnostics: string) {
 }
 
 export function failure(diagnostics: string, code: number | null, fallback = '') {
+  if (code !== null && retryableFailure(diagnostics, fallback)) return new NetworkFailure()
   return (
     classifiedFailure(diagnostics) ??
     classifiedFailure(fallback) ??

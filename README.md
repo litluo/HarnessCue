@@ -4,7 +4,7 @@
 
 HarnessCue 是一个轻量、开源的本地 MCP 服务，让你在常用的 AI 编程客户端中，直接向其他已登录或配置好的编程助手委派任务，并统一查看进度和结果。
 
-[![v0.2.1](https://img.shields.io/badge/version-v0.2.1-2563eb)](CHANGELOG.md)
+[![v0.2.2](https://img.shields.io/badge/version-v0.2.2-2563eb)](CHANGELOG.md)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-43853d)](https://nodejs.org/)
 [![CI](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml/badge.svg)](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml)
@@ -70,7 +70,7 @@ pnpm install --frozen-lockfile --prod
 node src/cli.ts --doctor && node src/cli.ts --print-config codex
 ```
 
-`v0.2.1` 标签发布后，如需固定到该版本，可将第一行替换为 `git clone --branch v0.2.1 --depth 1 https://github.com/litluo/HarnessCue.git && cd HarnessCue`。
+`v0.2.2` 标签发布后，如需固定到该版本，可将第一行替换为 `git clone --branch v0.2.2 --depth 1 https://github.com/litluo/HarnessCue.git && cd HarnessCue`。
 
 `--print-config` 仅输出模板，不会修改客户端配置。按下方指南合并配置，重载 MCP 或新建会话。仓库已包含预构建看板 HTML，无需安装开发依赖或手动构建。移动目录或更换 Node 路径后，请重新生成并更新配置。
 
@@ -108,7 +108,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 
 | 模式 | 行为 |
 | --- | --- |
-| `text` | 在临时目录处理提示词，请附上需要分析的源码片段。 |
+| `text` | 始终在隔离的临时工作目录运行，不直接访问逻辑 `cwd`。请随提示词提供需要分析的源码片段。 |
 | `read` | 只读访问工作目录。显式请求时默认拒绝降级，传 `allow_fallback: true` 才允许改用文本。 |
 | `write` | 必须提供有效 `cwd`。使用 `harness_run`，或在 `harness_start` 显式传 `mode: "write"`。 |
 
@@ -119,6 +119,8 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 `--read-only` 隐藏 `harness_run` 和 `harness_worktrees`，禁止异步写入和重置会话。看板刷新还需放行 App 私有工具 `harness_app_snapshot`。
 
 后台单次任务默认不限时。省略 `timeout_sec` 或传 `0` 均不设总超时，主代理可按需指定秒数。宿主的 `tool_timeout_sec` 仅限制单次 MCP 工具调用的等待窗口，不限制已启动的后台任务总时长。长任务建议用 `harness_start` 派发，再用 `harness_status` 分次等待。
+
+看板显示「网络重连中」及观测次数。连续中断默认 300 秒后终止，恢复有效进展即解除计时。重连日志不会延长空闲期限。即使任务成功，也请检查 `warning` 中的沙箱、工具失败或回复脱敏提示。
 
 ## 进阶配置
 
@@ -132,6 +134,8 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 | `HARNESSCUE_PERSIST_SESSIONS` | 默认 `auto`，有 `session_key` 请求保存原生会话，无键请求无痕（实际无痕支持情况取决于目标 CLI）。另可选 `always` 或 `never` |
 | `HARNESSCUE_ENTRY_<ID>` | 指定目标可执行文件绝对路径 |
 | `HARNESSCUE_CODEX_TRANSPORT` | 默认 `exec`，实验性 `app-server` 强制使用无痕线程 |
+| `HARNESSCUE_NETWORK_TIMEOUT_SEC` | 连续网络中断上限，默认 300 秒，0 关闭。请求中的 `network_timeout_sec` 优先。 |
+| `HARNESSCUE_NETWORK_RETRY_MAX` | 明确网络失败后额外重试次数，0–5，默认 0。仅适用于 `text` 和 `read`，写任务不自动重试。 |
 | `HARNESSCUE_IDLE_TIMEOUT_SEC` | 空闲超时秒数，默认关闭 |
 | `HARNESSCUE_DATA_DIR` / `HARNESSCUE_DB_PATH` | 指定本机数据目录或 SQLite 文件 |
 | `HARNESSCUE_WORKTREE_ROOT` | 指定仓库外的工作树根目录 |

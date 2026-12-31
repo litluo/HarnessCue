@@ -896,3 +896,19 @@ test('invalid fast values cannot bypass admission or direct execution', async (t
     await runner.close()
   }
 })
+
+test('split sandbox deltas across interleaved items only warn when their command fails', async (t) => {
+  const { root, cwd } = setup(t)
+  configure(t, root)
+  const r = new Runner()
+  try {
+    for (const prompt of ['sandbox-clean', 'sandbox-failed']) {
+      const task = await r.start({ ...base, cwd, prompt }).done
+      assert.equal(task.status, 'succeeded', task.error)
+      if (prompt === 'sandbox-clean') assert.doesNotMatch(task.warning ?? '', /沙箱初始化失败/)
+      else assert.match(task.warning!, /沙箱初始化失败/)
+    }
+  } finally {
+    await r.close()
+  }
+})

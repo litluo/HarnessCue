@@ -18,6 +18,7 @@ export interface Request {
   session_key?: string
   ephemeral?: boolean
   timeout_sec?: number
+  network_timeout_sec?: number
   idle_timeout_sec?: number
 }
 export type Isolation = 'inplace' | 'worktree'
@@ -57,6 +58,7 @@ export type Start = Request & { allow_fallback?: boolean; isolation?: Isolation 
     | { mode?: 'read' | 'text' }
   )
 export interface Task {
+  network_issue?: { degraded: boolean; retries: number; since: number; last_message?: string }
   prompt?: string
   task_id: string
   harness: HarnessId

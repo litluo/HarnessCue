@@ -235,7 +235,7 @@ test('one public monitor, private snapshot, selected task and redacted, bounded 
       created_at: 1,
       finished_at: 3,
       duration_ms: 2,
-      error: 'key=MOCKSECRET',
+      error: 'api_key=MOCKSECRET',
       warning: 'Authorization: Bearer MOCKSECRET',
       reply: 'password=MOCKSECRET\n' + '中"'.repeat(200000),
       activity: [{ kind: 'thinking', detail: 'useful step', seq: 1, label: 'plan', at: 'now' }]
@@ -1028,4 +1028,38 @@ test('only selected detail shows a collapsed prompt and refresh preserves expans
   } finally {
     await r.close()
   }
+})
+
+test('network badge appears in list and title until recovery', async () => {
+  const task: Task = {
+    task_id: 'net',
+    status: 'running',
+    harness: 'codex',
+    mode: 'text',
+    effective_mode: 'text',
+    created_at: 1,
+    duration_ms: 0,
+    cwd: '.'
+  }
+  const page = (degraded: boolean) => {
+    const detail = { ...task, network_issue: { degraded, since: 1, retries: 3 } }
+    return {
+      content: [],
+      structuredContent: {
+        serverVersion: appVersion,
+        tasks: [detail],
+        detail,
+        harnesses: [],
+        sessions: [],
+        worktrees: [],
+        truncated: false
+      }
+    }
+  }
+  const { elements, wait } = mountMonitor(page(true), async () => page(false))
+  await wait('网络重连中')
+  assert.equal(elements.main.matches('网络重连中（3 次）').length, 2)
+  elements['#refresh'].onclick()
+  for (let i = 0; i < 200 && elements['#refresh'].disabled; i++) await delay(10)
+  assert.doesNotMatch(elements.main.text, /网络重连中/)
 })

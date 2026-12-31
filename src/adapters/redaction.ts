@@ -54,41 +54,97 @@ export function createPrivateKeyMasker() {
 // A hostname after @ must not qualify for the numeric source-location exception.
 const sourceLocation =
   /(?<!@)\b[\w.-]{1,160}\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|toml|ini|xml|mdx?|rst|txt|html?|css|scss|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|vue|svelte|sh|ps1|sql):\d+(?:[-:]\d+)?(?=$|[\s\x60、。，；：！？（）()\[\],;!?{}“”‘’]|\.(?!\w))/
-const sensitivePair =
-  /(\b[\w.-]{0,64}(?:(?:api[_-]?)?key|token|secret|password|passwd|credential)[\w.-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/
-const locationOrPair = new RegExp(sourceLocation.source + '|' + sensitivePair.source, 'gi')
+const programmingKey = /(?:session|sort|primary|foreign|cache|dict|row|item)[_-]key|hotkey/
+const credentialName =
+  /(?:[\w.-]{1,128}key[\w.-]*|[\w.-]{0,64}(?:token|secret|password|passwd|credential)[\w.-]{0,64})/
+const credentialValue = /(?:"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|[^\s,;&}]+)/
+const namePattern = String.raw`(?!(?:${programmingKey.source})(?=["'\s:=]))${credentialName.source}`
+const sensitivePair = String.raw`(\b${namePattern}["']?\s*[:=]\s*)${credentialValue.source}`
+const locationOrPair = new RegExp(sourceLocation.source + '|' + sensitivePair, 'gi')
+const credentialFlag = new RegExp(
+  String.raw`(--${namePattern}(?:[ \t]*[=:][ \t]*|[ \t]+))${credentialValue.source}`,
+  'gi'
+)
+
+// Only unmatched closers at the very end can be syntax outside the value.
+function closingSyntax(value: string) {
+  if (!/[)\]]$/.test(value)) return ''
+  let round = 0,
+    square = 0,
+    start = value.length
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]
+    if (c === '(') round++
+    if (c === '[') square++
+    if ((c === ')' && !round) || (c === ']' && !square)) {
+      start = Math.min(start, i)
+      continue
+    }
+    if (c === ')') round--
+    if (c === ']') square--
+    start = value.length
+  }
+  return value.slice(start)
+}
 
 const gitCommand =
   /(?:^|[\r\n;&|])[ \t]*git[ \t]+(?:push|branch|checkout|switch|remote|fetch)(?:[ \t]+--?[\w-]+)*[ \t]*$/
 const sshRemote = /^git@[\w.-]+:[\w.-]+(?:\/[\w.-]+)+$/
 
 export function sanitizeActivityText(text: string) {
+  return redact(text).text
+}
+export function redact(text: string) {
+  let count = 0
   const redacted = activityRedacted
-  return text
+  const replace = (match: string, prefix = '', suffix = '') => {
+    const result = prefix + redacted + suffix
+    if (
+      result !== match &&
+      !/^(['"]?)(?:Bearer |Basic |Token )?\[REDACTED\]\1$/i.test(match.slice(prefix.length))
+    )
+      count++
+    return result
+  }
+  function credential(match: string, prefix: string) {
+    if (!prefix) return match
+    const value = match.slice(prefix.length)
+    const suffix = closingSyntax(value)
+    if (/^(['"]?)\[REDACTED\]\1$/.test(value.slice(0, value.length - suffix.length))) return match
+    return replace(match, prefix, suffix)
+  }
+  const masked = text
     .replace(
       /((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@:]+:[ \t]*\r?\n[ \t]*[^\s@]+/gi,
-      '$1' + redacted
+      (m, p) => replace(m, p)
     )
     .replace(
-      /(\b(?:authorization|proxy-authorization)\s*:\s*bearer|\b(?:bearer|basic|token))[ \t]*\r?\n[ \t]*[\w+/=.-]+/gi,
-      '$1 ' + activityRedacted
+      /(\b(?:authorization|proxy-authorization)\s*:\s*bearer|\b(?:bearer|basic|token))[ \t]*\r?\n[ \t]*(?![=:])[\w+/=.-]+/gi,
+      (m, p) => replace(m, p + ' ')
     )
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(
       /-----BEGIN ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----[\s\S]*?(?:-----END \1-----|$)/gi,
-      redacted
+      (m) => replace(m)
     )
-    .replace(/-----END [A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?-----/gi, redacted)
-    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@]+@/gi, '$1' + redacted + '@')
+    .replace(/-----END [A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?-----/gi, (m) =>
+      replace(m)
+    )
+    .replace(/((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s/?"'<>#@]+@/gi, (m, p) =>
+      replace(m, p, '@')
+    )
     .replace(
       /((?:https?|\b[a-z][a-z0-9+.-]{0,31}):\/\/)[^\s\/?"'<>#@:]+:(?!\d+(?:[/?#\s]|$))[^\s/@?"'<>#]*(?=$|\s)/gi,
-      '$1' + redacted
+      (m, p) => replace(m, p)
     )
     .replace(
       /((?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)["']?\s*:\s*)[^\r\n]+/gi,
-      '$1' + redacted
+      (m, p) => replace(m, p)
     )
-    .replace(/((?:bearer|basic|token)[ \t]+)(?!\[REDACTED\])[\w+/=.-]+/gi, '$1' + redacted)
+    .replace(
+      /((?:bearer|basic|(?<!--[\w.-]{0,128})token)[ \t]+)(?!\[REDACTED\]|[=:])[\w+/=.-]+/gi,
+      (m, p) => replace(m, p)
+    )
     .replace(
       /((?:^|\s)(?:--user(?:=|\s+)|-u(?:=|\s*)))(?:"(?:\\[^\r\n]|[^":\\\r\n])*:(?:\\[^\r\n]|[^"\\\r\n])*"?|'[^'\r\n]*:[^'\r\n]*'?|[^\s:]+:(?:"(?:\\[^\r\n]|[^"\\\r\n])*"?|'[^'\r\n]*'?|\S+))/gi,
       (match, prefix: string, offset: number, input: string) => {
@@ -98,19 +154,23 @@ export function sanitizeActivityText(text: string) {
           gitCommand.test(input.slice(0, offset))
         )
           return match
-        return prefix + redacted
+        return replace(match, prefix)
       }
     )
-    .replace(locationOrPair, (match, key: string | undefined) => (key ? key + redacted : match))
     .replace(
-      /(--(?:[\w-]{1,64}-)?(?:api-?key|token|secret|password|passwd|credential)(?:=|[ \t]+))(?!\[REDACTED\])(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;&}]+)/gi,
-      '$1' + redacted
+      /(\b[\w.-]{1,128}@[\w.-]{1,255}:)(?!\[REDACTED\])(?:"[^"\r\n]*"|'[^'\r\n]*'|\d+\b)/g,
+      (m, p) => replace(m, p)
     )
+    .replace(locationOrPair, credential)
+    .replace(credentialFlag, credential)
     .replace(
       /\b(?:sk-[a-z0-9_-]{3,}|gh[pousr]_[a-z0-9_]{4,}|github_pat_[a-z0-9_]{8,}|x(?:ox[baprs]|app|wfp)-[a-z0-9-]{8,}|npm_[a-z0-9]{8,}|glpat-[a-z0-9_-]{4,}|AIza[a-z0-9_-]{8,}|AKIA[a-z0-9]{8,})\b/gi,
       (match) =>
-        /^sk-(?:[A-Z]{2}|[A-Z][a-z]{3}(?:-(?:[A-Z]{2}|\d{3}))?)$/.test(match) ? match : redacted
+        /^sk-(?:[A-Z]{2}|[A-Z][a-z]{3}(?:-(?:[A-Z]{2}|\d{3}))?)$/.test(match)
+          ? match
+          : replace(match)
     )
+  return { text: masked, count }
 }
 
 const thinkingLimit = 4000
@@ -157,7 +217,7 @@ export function createThinkingStream() {
             // Keep the Git subcommand until a possible -u argument is complete.
             !/^git\s*$/.test(tail) &&
             !gitCommand.test(tail) &&
-            !/authorization|cookie|["']|(?:key|password|secret|credential)\s*$/i.test(tail)
+            !/authorization|cookie|["']|(?:key[\w.-]*|password|secret|credential)\s*$/i.test(tail)
           const cut = ended ? tail.length : before.lastIndexOf(' ') + 1
           if (cut) {
             out += sanitizeActivityText(tail.slice(0, cut))

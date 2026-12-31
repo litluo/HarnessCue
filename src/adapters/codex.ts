@@ -6,6 +6,7 @@ import { parse as parseToml } from 'smol-toml'
 import { harnessNames, modelArguments, type ReasoningOptions } from '../contracts/agents.ts'
 import { DomainError } from './utils.ts'
 import { isEffortId, isModelId, jsonFile, readModelFile, record } from '../harnesses/models.ts'
+import { toolFailed } from './network.ts'
 import { codexProxyEnv } from './codex-proxy.ts'
 import {
   absoluteEntry,
@@ -600,12 +601,11 @@ export const codex: HarnessAdapter = {
       case 'agent_message':
         return completed ? describedActivity('text', 'Agent 输出', item.text, maskText) : []
       case 'command_execution': {
-        const status =
-          item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0)
-            ? 'failed'
-            : completed || item.status === 'completed'
-              ? 'completed'
-              : 'running'
+        const status = toolFailed(item)
+          ? 'failed'
+          : completed || item.status === 'completed'
+            ? 'completed'
+            : 'running'
         return [
           {
             kind: 'tool',
@@ -616,6 +616,14 @@ export const codex: HarnessAdapter = {
           }
         ]
       }
+      case 'mcp_tool_call':
+        return [
+          {
+            kind: 'tool',
+            label: 'MCP 工具调用',
+            status: toolFailed(item) ? 'failed' : completed ? 'completed' : 'running'
+          }
+        ]
       case 'file_change': {
         const files = Array.isArray(item.changes)
           ? item.changes
@@ -628,7 +636,7 @@ export const codex: HarnessAdapter = {
             kind: 'tool',
             label: '文件变更',
             tool: 'file_change',
-            status: completed ? 'completed' : 'running',
+            status: toolFailed(item) ? 'failed' : completed ? 'completed' : 'running',
             detail: files.join('、')
           }
         ]

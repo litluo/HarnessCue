@@ -24,6 +24,13 @@ export function safeTask(task: Task): Task {
   return {
     ...task,
     worktree: task.worktree && safeWorktree(task.worktree),
+    ...(task.network_issue && {
+      network_issue: {
+        ...task.network_issue,
+        last_message:
+          task.network_issue.last_message && sanitizeActivityText(task.network_issue.last_message)
+      }
+    }),
     model: task.model && sanitizeActivityText(task.model),
     effort: task.effort && sanitizeActivityText(task.effort),
     reply: task.reply && sanitizeActivityText(task.reply),

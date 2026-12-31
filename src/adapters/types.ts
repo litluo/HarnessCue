@@ -77,6 +77,13 @@ export type PreparedCall = AgentCall & {
   resumeFlags?: (id: string) => string[]
 }
 
+export interface ExecutionObservers {
+  onNetworkIssue?: (detail: string) => void
+  onNetworkRecovered?: () => void
+  onToolFailure?: () => void
+  onSandboxFailure?: () => void
+}
+
 export interface HarnessAdapter {
   optional?: boolean
   id: HarnessId

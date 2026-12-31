@@ -26,6 +26,20 @@ export function childEnvironment(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessE
   return { ...agentEnvironment({ ...process.env, ...overrides }), ...delegation() }
 }
 
+export function networkTimeout(value?: number, env = process.env) {
+  const seconds = value ?? setting(env, 'HARNESSCUE_NETWORK_TIMEOUT_SEC', 300)
+  if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 2147483)
+    throw new DomainError(
+      'network_timeout_sec / HARNESSCUE_NETWORK_TIMEOUT_SEC 必须是 0–2147483 的整数。'
+    )
+  return seconds
+}
+export function networkRetryMax(env = process.env) {
+  const max = setting(env, 'HARNESSCUE_NETWORK_RETRY_MAX', 0)
+  if (max > 5) throw new DomainError('HARNESSCUE_NETWORK_RETRY_MAX 必须是 0–5 的整数。')
+  return max
+}
+
 export function idleTimeout(value?: number, env = process.env) {
   const seconds = value ?? setting(env, 'HARNESSCUE_IDLE_TIMEOUT_SEC', 0)
   if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 2147483)

@@ -256,6 +256,45 @@ function handle(line) {
       )
     return
   }
+  if (prompt === 'sandbox-clean' || prompt === 'sandbox-failed') {
+    const text = 'Windows sandbox start error'
+    notify('item/completed', { item: { type: 'reasoning', summary: [text] } })
+    notify('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'Windows sandbox st' })
+    notify('item/commandExecution/outputDelta', { itemId: 'other', delta: 'other output' })
+    notify('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'art error' })
+    notify('item/completed', {
+      item: {
+        type: 'commandExecution',
+        id: 'cmd',
+        status: prompt === 'sandbox-clean' ? 'completed' : 'failed',
+        command: 'grep sandbox setup failed'
+      }
+    })
+    delta(text)
+    complete()
+    return
+  }
+  if (prompt === 'net-app-recover') {
+    notify('error', { willRetry: true, error: { message: 'stream disconnected' } })
+    notify('item/completed', {
+      item: {
+        type: 'commandExecution',
+        status: 'failed',
+        exitCode: 1,
+        aggregatedOutput: 'sandbox setup failed'
+      }
+    })
+    delta('ok token=MOCKSECRET')
+    complete()
+    return
+  }
+  if (prompt === 'net-loop') {
+    timer = setInterval(
+      () => notify('error', { willRetry: true, error: { message: 'temporary' } }),
+      120
+    )
+    return
+  }
   if (prompt === 'busy') {
     let count = 0
     timer = setInterval(() => {

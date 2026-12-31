@@ -108,6 +108,7 @@ const base = {
   fast: boolean,
   ephemeral: boolean,
   timeout_sec: integer(0, 2147483),
+  network_timeout_sec: integer(0, 2147483),
   idle_timeout_sec: integer(0, 2147483),
   model: string(256, '^[a-zA-Z0-9][a-zA-Z0-9_.:@/+\\[\\]-]{0,255}$'),
   effort: string(24, '^[a-z][a-z0-9_-]{0,23}$')
@@ -182,7 +183,7 @@ function tool(
     name,
     description: ['harness_ask', 'harness_start', 'harness_run'].includes(name)
       ? description +
-        ' timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
+        ' timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。network_timeout_sec 仅限制连续网络中断，默认 300 秒，0 关闭。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
       : description,
     inputSchema: inputSchema.properties?.fast
       ? {

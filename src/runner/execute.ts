@@ -3,7 +3,12 @@ import { harnessAdapter } from '../adapters/registry.ts'
 import { DomainError } from '../adapters/utils.ts'
 import { extractUsage } from '../adapters/usage.ts'
 import type { ActivityInput } from '../adapters/redaction.ts'
-import type { CallProbe, PreparedCall, InvocationResult } from '../adapters/types.ts'
+import type {
+  ExecutionObservers,
+  CallProbe,
+  PreparedCall,
+  InvocationResult
+} from '../adapters/types.ts'
 import type { Task, Request, Session } from '../contracts/tools.ts'
 import { reasoningOptions, type Harness } from '../contracts/agents.ts'
 import type { Lease } from '../storage/sessions.ts'
@@ -12,6 +17,7 @@ import { record } from '../harnesses/models.ts'
 import { scratch } from './scratch.ts'
 import { runProbeProcess } from '../harnesses/index.ts'
 import { resolveEphemeral, childEnvironment } from './environment.ts'
+import { redact } from '../adapters/redaction.ts'
 import { invoke } from './process.ts'
 
 // Only startup diagnostics may be replayed. Unknown events, plain output and a
@@ -61,7 +67,8 @@ export function validateEffort(catalog: Harness, model: string | null, effort: s
     )
 }
 
-export type Turn = {
+export type Turn = ExecutionObservers & {
+  redactions?: number
   pool?: CodexPool
   leaseValid?: () => boolean
   pulse?: () => void
@@ -215,6 +222,10 @@ async function invokeTurn(
           ...identity,
           signal,
           emit,
+          onNetworkIssue: turn.onNetworkIssue,
+          onNetworkRecovered: turn.onNetworkRecovered,
+          onToolFailure: turn.onToolFailure,
+          onSandboxFailure: turn.onSandboxFailure,
           pulse: () => turn.pulse?.(),
           previous:
             sameRequest && previous.model !== null && previous.transport === 'app-server'
@@ -234,6 +245,7 @@ async function invokeTurn(
         })
         .finally(turn.stopIdle)
       signal.throwIfAborted()
+      turn.redactions = result.redactions
       task.reply = result.reply
       task.usage = result.usage
       task.resumed = result.resumed
@@ -281,12 +293,15 @@ async function invokeTurn(
         turn.launched = true
       },
       turn.pulse,
-      call.stdinReady
+      call.stdinReady,
+      turn
     ).finally(turn.stopIdle)
     signal.throwIfAborted()
     task.usage = extractUsage(harness, result.stdout)
     try {
-      task.reply = adapter.parseReply(result, mode === 'write')
+      const reply = redact(adapter.parseReply(result, mode === 'write'))
+      task.reply = reply.text
+      turn.redactions = reply.count
     } catch (error) {
       if (
         !resume ||

@@ -12,6 +12,7 @@ import {
   emptyCatalog,
   failure,
   matchesMissingSession,
+  diagnosticStatus,
   parseReply,
   pathApi,
   streamSessionId,
@@ -66,14 +67,17 @@ function resultEvent(stdout: string) {
 function resultDiagnostics(event: Record<string, unknown> | undefined) {
   if (!event) return ''
   const errors = Array.isArray(event.errors) ? event.errors : [event.errors]
-  return [event.result, event.error, ...errors]
+  const details = [event.result, event.error, ...errors]
     .map((value) => {
       if (typeof value === 'string') return value
       const message = record(value).message
-      return typeof message === 'string' ? message : (JSON.stringify(value) ?? '')
+      return typeof message === 'string'
+        ? (diagnosticStatus(record(value)) + ' ' + message).trim()
+        : (JSON.stringify(value) ?? '')
     })
     .join('\n')
     .trim()
+  return (diagnosticStatus(event) + ' ' + details).trim()
 }
 const missingClaudeSession = [
   new RegExp(

@@ -139,11 +139,19 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 
 例如向 `harness_ask` 传入 `{"harness":"tokenworks","mode":"text","prompt":"只回复 OK"}`。支持目录只读、写入、Worktree 和会话续接。启动时等待配置应用提示，8 秒后仍未收到则尝试发送输入。若出现 `NOT_READY`，请检查桌面端登录与配置同步状态，并避免设置过短的空闲超时。
 
-### 总超时与空闲超时
+`text` 模式始终在隔离的临时工作目录运行，不直接访问逻辑 `cwd`。请随提示词提供需要分析的源码片段。
+
+### 总超时、空闲超时与网络中断
 
 后台单次任务默认不限时。省略 `timeout_sec` 或传 `0` 均不设总超时，主代理可按需指定秒数。宿主的 `tool_timeout_sec` 仅限制单次 MCP 工具调用的等待窗口，不限制已启动的后台任务总时长。长任务建议用 `harness_start` 派发，再用 `harness_status` 分次等待。
 
-`harness_ask`、`harness_run`、`harness_start` 均接受 `timeout_sec` 和 `idle_timeout_sec`，单位为秒，取值为 0 至 2147483 的整数。总超时从任务开始运行时计算，覆盖调用准备阶段。空闲超时从模型进程启动或进入常驻传输调用时计算。普通 CLI 的标准输出或错误输出每收到一块字节就重新计时，无需等到换行。常驻模式只用当前 turn 的进度通知续时。
+`harness_ask`、`harness_run`、`harness_start` 均接受 `timeout_sec`、`idle_timeout_sec` 和 `network_timeout_sec`，单位为秒，取值为 0 至 2147483 的整数。总超时从任务开始运行时计算，覆盖调用准备阶段。空闲超时从模型进程启动或进入常驻传输调用时计算。普通 CLI 根据有效进展续时，包括未换行的文本块。重连噪声和心跳不会重置空闲计时器。常驻模式只用当前 turn 的进度通知续时。
+
+网络计时从首次识别到断网或重连开始，默认 300 秒，恢复有效进度即清零。传 `network_timeout_sec: 0` 可关闭这项限制，仍会记录重连。看板在任务列表与详情中显示「网络重连中」。`network_issue.retries` 统计已观测到的异常信号，可能包含底层 CLI 自己的重连。恢复后 `degraded` 变为 `false`。
+
+HarnessCue 默认不重放任务。可设置 `HARNESSCUE_NETWORK_RETRY_MAX` 为 1–5，允许只读任务在明确网络失败后重试。等待从 3 秒起指数增加并加入随机抖动，最多 60 秒，期间仍可取消。认证失败、限流、参数错误、超时和写任务均不自动重试。重复请求可能增加用量。
+
+任务成功时也请查看 `warning`。沙箱初始化失败时检查本机日志，工具失败时核对活动流，回复脱敏时核对代码片段。普通 `key=` 会保留，请勿用裸 `key` 传递凭据。
 
 例如，下列参数允许任务运行 15 分钟，连续 90 秒没有输出时提前停止。
 
@@ -159,7 +167,7 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 }
 ```
 
-单次传入 `idle_timeout_sec: 0` 可关闭全局空闲限制。长时间静默的推理、构建和测试可能触发空闲超时，请按任务调整。超时显示为 `failed`，错误信息会区分总超时与空闲超时。主动取消显示为 `cancelled`。以最先发生的停止原因为准。
+单次传入 `idle_timeout_sec: 0` 可关闭全局空闲限制。长时间静默的推理、构建和测试可能触发空闲超时，请按任务调整。超时显示为 `failed`，错误信息会区分总超时、空闲超时与网络持续中断。主动取消显示为 `cancelled`。以最先发生的停止原因为准。
 
 ### Codex `app-server` 内存会话（实验性可选模式）
 
@@ -167,7 +175,7 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 
 - 每轮仍会启动离线配置探针。常驻模型进程通过 stdio 通信，无需额外端口。所有新线程都请求 `ephemeral: true`，即使请求指定 `ephemeral: false` 也不会切换到持久化历史。
 - **是否续接由 `session_key` 决定。** 在同一个宿主中，目录、模式、模型、强度和隔离配置一致时，重复使用示例中的键可续接内存线程。显式 `ephemeral: true` 和键可同时使用。要完全独立地提问，请省略键。若服务端未明确确认无痕线程，调用会在发送提示词前失败。若本地和服务端都无法确认模型，本轮结束后不保留绑定。
-- 重置绑定、切换宿主、配置变化、进程退出或被回收后，下次调用会开启新线程。用返回值 `resumed` 确认是否续接。已提交的 turn 失败后不会自动重放，请先检查工作目录再决定是否重试。
+- 重置绑定、切换宿主、配置变化、进程退出或被回收后，下次调用会开启新线程。用返回值 `resumed` 确认是否续接。默认不自动重放已提交的 turn。仅当显式设置 `HARNESSCUE_NETWORK_RETRY_MAX > 0` 时，明确网络失败的幂等 `text` / `read` 任务才允许有界重试。原内存无痕线程失效时会在新线程重试，可能缺少上一轮上下文。写任务不会自动重试。
 - 每个服务最多保留 4 个实例，空闲 10 分钟后回收。Worktree 任务结束即关闭对应进程，仍不接受 `session_key`。若服务请求交互审批或输入，HarnessCue 会拒绝并中止本轮。
 - 常驻进程的标准错误输出无法可靠归属单个任务，不展示也不写入任务快照。无痕仅指 Codex 的原生会话历史。HarnessCue 仍会保存脱敏任务结果、活动摘要和复用绑定标记。不要在提示词和日志中放入凭据。
 
@@ -239,6 +247,8 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | `HARNESSCUE_PERSIST_SESSIONS` | `auto`（默认）、`always` 或 `never`，详见[原生会话落盘策略](#原生会话落盘策略)。 |
 | `HARNESSCUE_READ_ONLY` | `1` 或 `true` 启用只读异步审阅，默认关闭。 |
 | `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |
+| `HARNESSCUE_NETWORK_TIMEOUT_SEC` | 连续网络中断上限，默认 300 秒，0 关闭。请求中的 `network_timeout_sec` 优先。 |
+| `HARNESSCUE_NETWORK_RETRY_MAX` | 明确网络失败后额外重试次数，0–5，默认 0。仅适用于 `text` 和 `read`，写任务不自动重试。 |
 | `HARNESSCUE_IDLE_TIMEOUT_SEC` | 所有入口的默认空闲超时，默认 0 表示禁用。请求中的 `idle_timeout_sec` 优先。 |
 | `HARNESSCUE_CODEX_TRANSPORT` | 仅 Codex 生效，取值为 `exec`（默认）或 `app-server`。非法值会拒绝 Codex 调用。 |
 | `HARNESSCUE_WORKTREE_ROOT` | 默认位于系统临时目录下的 `harnesscue-worktrees`。可指定独立的绝对路径。不能使用文件系统根、仓库的祖先或子目录，路径各级不得经符号链接或 junction 重定向。 |

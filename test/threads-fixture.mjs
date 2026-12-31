@@ -144,7 +144,7 @@ for await (const line of input()) {
             type: 'commandExecution',
             command: params.cursor ? 'echo ' + privateText + ' token=SECRET' : 'SECRET',
             exitCode: 0,
-            aggregatedOutput: 'ok ' + privateText + ' key=SECRET'
+            aggregatedOutput: 'ok ' + privateText + ' api_key=SECRET'
           }
         }
       ],

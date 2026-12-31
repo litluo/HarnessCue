@@ -10,6 +10,7 @@ import { setup } from './helpers.ts'
 import { Runner } from '../src/runner/index.ts'
 import { childEnvironment } from '../src/runner/environment.ts'
 import {
+  redact,
   createThinkingStream,
   sanitizeActivityText,
   streamMask
@@ -280,7 +281,7 @@ test('no unsafe tails in live status, synchronous reply, raw SQLite snapshot or 
     ['normal ', 'Bearer', ' MOCKSECRET123'],
     ['Basic', ' MOCKSECRET123'],
     ['Token', ' MOCKSECRET123'],
-    ['key=', 'MOCKSECRET123']
+    ['api_key=', 'MOCKSECRET123']
   ]) {
     const filter = streamMask()
     for (const part of parts)
@@ -471,5 +472,124 @@ test('Git SSH remotes retain their repository paths', () => {
     ]) {
       assert.equal(sanitizeActivityText(prefix + remote), prefix + '[REDACTED]')
     }
+  }
+})
+
+test('programming keys survive while credential names and independent tokens are masked', async (t) => {
+  for (const code of [
+    'sorted(rows, key=lambda r: r.name)',
+    'sorted(rows, key=str.lower)',
+    'items.sort(key=len, reverse=True)',
+    'key = column',
+    'key = 42',
+    '<Item key={id} />',
+    'key: value',
+    '--key column',
+    '[REDACTED] token=[REDACTED]'
+  ])
+    assert.deepEqual(redact(code), { text: code, count: 0 })
+  for (const name of [
+    'apiKey',
+    'accessKey',
+    'secret_key',
+    'x-api-key',
+    'signingKey',
+    'AZURE_STORAGE_KEY',
+    'AccountKey',
+    'OPENAI_KEY',
+    'webhook-key',
+    'license_key',
+    'sshKey',
+    'password',
+    'passwd',
+    'credential',
+    'token'
+  ]) {
+    assert.equal(sanitizeActivityText('fn(' + name + '=abc)'), 'fn(' + name + '=[REDACTED])')
+    assert.equal(sanitizeActivityText('--' + name + ' abc]'), '--' + name + ' [REDACTED]]')
+  }
+  setup(t)
+  const r = new Runner()
+  try {
+    const task = await r.start({ harness: 'claude', prompt: 'net-warnings' }).done
+    assert.equal(task.reply, '[REDACTED] fn(token=[REDACTED]) key="[REDACTED]"')
+    assert.match(task.warning!, /2 处脱敏替换/)
+  } finally {
+    await r.close()
+  }
+})
+
+test('credential boundaries, spaced assignments, compound names and counts survive streaming and SQLite', async (t) => {
+  setup(t)
+  const r = new Runner()
+  try {
+    const secrets = [
+      'password=abc]MOCKVALUE',
+      'token=abc)MOCKVALUE',
+      'token = MOCKVALUE',
+      'access_token = MOCKVALUE',
+      'AccountKey=MOCKVALUE',
+      'AZURE_STORAGE_KEY=MOCKVALUE',
+      'OPENAI_KEY=MOCKVALUE',
+      'OPENAI_API_KEY_PROD=MOCKVALUE',
+      'OPENAI_API_KEY_PROD = MOCKVALUE',
+      '--API_KEY_1 MOCKVALUE',
+      'API_KEY_1=MOCKVALUE',
+      'AZURE_STORAGE_KEY_2=MOCKVALUE',
+      'AccountKey-prod.2=MOCKVALUE',
+      '--password abc)MOCKVALUE'
+    ]
+    for (const value of secrets) {
+      const masked = redact(value)
+      assert.equal(masked.count, 1, value)
+      assert.doesNotMatch(masked.text, /MOCKVALUE|abc/)
+      const stream = createThinkingStream()
+      assert.equal([...value].map(stream).join('') + stream.flush(), masked.text)
+    }
+    for (const name of [
+      'session_key',
+      'sort_key',
+      'primary_key',
+      'foreign_key',
+      'cache_key',
+      'dict_key',
+      'row_key',
+      'item_key',
+      'hotkey'
+    ]) {
+      const code = name + '=column'
+      assert.equal(sanitizeActivityText(code), code)
+    }
+    for (const s of ['token="[REDACTED]"', "token='[REDACTED]'", '{"api_key":"[REDACTED]"}'])
+      assert.deepEqual(redact(s), { count: 0, text: s })
+    for (const input of [
+      'api_key=sk-xxxx',
+      '--api-key = sk-xxxx',
+      'token="Bearer abc"',
+      '--token abc]MOCKVALUE',
+      '--access-token abc]MOCKVALUE'
+    ]) {
+      const result = redact(input)
+      assert.equal(result.count, 1, input)
+      assert.doesNotMatch(result.text, /MOCKVALUE|sk-xxxx|abc/)
+    }
+    assert.equal(sanitizeActivityText('fn(token=abc(a))'), 'fn(token=[REDACTED])')
+    assert.equal(sanitizeActivityText('[token=abc]'), '[token=[REDACTED]]')
+    const raw = secrets.join('\n')
+    r.db.save({
+      task_id: 'safe',
+      harness: 'codex',
+      mode: 'text',
+      effective_mode: 'text',
+      status: 'succeeded',
+      cwd: '.',
+      created_at: 1,
+      duration_ms: 0,
+      prompt: raw,
+      reply: raw
+    })
+    assert.doesNotMatch(JSON.stringify(r.db.task('safe')), /MOCKVALUE/)
+  } finally {
+    await r.close()
   }
 })

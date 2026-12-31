@@ -1,7 +1,7 @@
 import type { TokenUsage } from '../contracts/runs.ts'
 import { record } from '../harnesses/models.ts'
 import { shellActivitySummary } from './activity.ts'
-import { streamMask, sanitizeActivityText, thinkingParts, type ActivityInput } from './redaction.ts'
+import { streamMask, redact, thinkingParts, type ActivityInput } from './redaction.ts'
 import { DomainError } from './utils.ts'
 
 type Channel = 'text' | 'commentary' | 'thinking' | 'tool'
@@ -169,6 +169,12 @@ export class CodexEvents {
             if (typeof part === 'string' && part.startsWith(seen))
               this.push('thinking', part.slice(seen.length))
           }
+        } else if (
+          completed &&
+          (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') &&
+          (item.status === 'failed' || item.success === false || item.error)
+        ) {
+          this.emit({ kind: 'tool', label: '工具执行失败', status: 'failed', tool: item.type })
         } else if (item.type === 'commandExecution' || item.type === 'fileChange') {
           const command = item.type === 'commandExecution'
           const detail = command
@@ -181,7 +187,9 @@ export class CodexEvents {
             tool: item.type,
             status: !completed
               ? 'running'
-              : item.status === 'failed' || item.status === 'declined'
+              : item.status === 'failed' ||
+                  item.status === 'declined' ||
+                  (typeof item.exitCode === 'number' && item.exitCode !== 0)
                 ? 'failed'
                 : 'completed',
             detail: this.masks.tool(detail + '\n').trim()
@@ -205,8 +213,8 @@ export class CodexEvents {
       .filter((item) => item.phase !== 'commentary')
       .map((item) => item.full ?? item.parts.join(''))
       .join('')
-    const reply = sanitizeActivityText(answer.trim())
+    const { text: reply, count: redactions } = redact(answer.trim())
     if (!reply && !allowEmpty) throw new DomainError('Codex 完成了 turn，但没有返回模型文本。')
-    return { reply, usage: usage(turn.tokenUsage ?? turn.usage) ?? this.tokens }
+    return { reply, redactions, usage: usage(turn.tokenUsage ?? turn.usage) ?? this.tokens }
   }
 }

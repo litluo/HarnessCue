@@ -47,6 +47,13 @@ else {
     process.exit(0)
   }
   if (process.env.FIXTURE_COPILOT) {
+    if (prompt === 'brace-progress') {
+      for (let i = 0; i < 8; i++) {
+        process.stdout.write('{"index":' + i + '}')
+        await new Promise((resolve) => setTimeout(resolve, 220))
+      }
+      process.exit(0)
+    }
     console.log(JSON.stringify({ cwd: process.cwd(), args, allow: process.env.COPILOT_ALLOW_ALL }))
     process.exit(0)
   }
@@ -70,7 +77,100 @@ else {
   ]) {
     send({ type: 'assistant', message: { content: [{ type: 'thinking', thinking }] } })
   }
-  if (prompt.startsWith('worktree-') && process.env.FIXTURE_WORKTREE === 'yes') {
+  if (prompt === 'split-reconnect') {
+    for (let i = 0; i < 10; i++) {
+      for (const part of ['Reconnecting ', '1/5', '\n']) {
+        process.stderr.write(part)
+        await new Promise((resolve) => setTimeout(resolve, 75))
+      }
+    }
+    send({ type: 'result', subtype: 'success', result: 'ok' })
+  } else if (prompt === 'mixed-noise' || prompt === 'raw-loop' || prompt === 'raw-progress') {
+    for (let i = 0; i < 12; i++) {
+      if (prompt === 'mixed-noise') {
+        console.error('Reconnecting...')
+        send({ type: 'ping' })
+        send({ type: 'system', subtype: 'api_retry', attempt: i })
+        console.error('keep-alive')
+      } else process.stderr.write(prompt === 'raw-loop' ? 'Reconnecting... ' : 'normal output ')
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    send({ type: 'result', subtype: 'success', result: 'ok' })
+  } else if (prompt === 'denied' || prompt === 'source-error') {
+    send({
+      type: 'result',
+      is_error: true,
+      subtype: 'error',
+      errors: [
+        prompt === 'denied'
+          ? { statusCode: 403, message: 'failed to fetch' }
+          : { message: 'src/app.ts:503:8' }
+      ]
+    })
+  } else if (prompt === 'tool-errors' || prompt === 'tool-clean') {
+    const failed = prompt === 'tool-errors'
+    const text = 'Windows sandbox initialization failed'
+    send({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'thinking', thinking: text },
+          { type: 'text', text }
+        ]
+      }
+    })
+    send({
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            is_error: failed,
+            content: [{ type: 'text', text: 'setup helper exited with code 5 ECONNRESET' }]
+          }
+        ]
+      }
+    })
+    send({ type: 'tool_result', status: failed ? 'failed' : 'completed', output: 'ECONNRESET' })
+    for (const type of ['file_change', 'mcp_tool_call', 'command_execution'])
+      send({
+        type: 'item.completed',
+        item: {
+          type,
+          status: failed ? 'failed' : 'completed',
+          aggregated_output: 'x'.repeat(70000) + text
+        }
+      })
+    send({ type: 'result', subtype: 'success', result: text })
+  } else if (prompt === 'net-loop' || prompt === 'net-recover') {
+    writeFileSync(process.env.FIXTURE_PID, String(process.pid))
+    for (let i = 0; i < (prompt === 'net-loop' ? 40 : 3); i++) {
+      process.stderr.write('Reconnecting ' + i + ' token=HIDDEN\n')
+      await new Promise((resolve) => setTimeout(resolve, 160))
+    }
+    send({ type: 'assistant', message: { content: [{ type: 'text', text: 'progress' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    send({ type: 'result', subtype: 'success', result: 'ok' })
+  } else if (prompt.startsWith('net-fail')) {
+    console.error(prompt.slice(9))
+    process.exitCode = 1
+  } else if (prompt === 'net-warnings') {
+    console.error('Windows sandbox setup failed: setup helper exited with status 1')
+    send({
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', is_error: true },
+          { type: 'tool_result', is_error: true }
+        ]
+      }
+    })
+    send({
+      type: 'result',
+      subtype: 'success',
+      result: '[REDACTED] fn(token=abc) key="sk-1234567890"'
+    })
+  } else if (prompt.startsWith('worktree-') && process.env.FIXTURE_WORKTREE === 'yes') {
     const original = readFileSync('tracked file.txt', 'utf8').trim()
     writeFileSync('tracked file.txt', prompt + '\n')
     writeFileSync('中文 空格 #.txt', 'new')

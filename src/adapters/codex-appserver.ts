@@ -10,7 +10,16 @@ import { DomainError, isNativeSessionId } from './utils.ts'
 import { CodexEvents, isTurnProgress } from './codex-events.ts'
 import type { ActivityInput } from './redaction.ts'
 
-export type AppTurn = {
+import {
+  networkSignal,
+  NetworkFailure,
+  sandboxFailure,
+  toolFailed,
+  failedSandboxOutput
+} from './network.ts'
+import type { ExecutionObservers } from './types.ts'
+
+export type AppTurn = ExecutionObservers & {
   fast?: boolean
   prompt: string
   model: string | null
@@ -25,6 +34,7 @@ export type AppTurn = {
 }
 type Identity = { model: string | null; effort: string | null }
 type Reply = Identity & {
+  redactions: number
   reply: string
   usage: TokenUsage | null
   resumed: boolean
@@ -41,6 +51,7 @@ type Operation = {
   turn?: string
   resumed: boolean
   identity: Identity
+  sandboxCommands: Map<string, string | true>
   earlyApprovals: Set<string>
   early: Array<[string, Record<string, unknown>]>
   cancel?: Error
@@ -333,8 +344,27 @@ export class CodexServer {
         op.events.accept(method, p)
       return
     }
-    if (method === 'turn/failed' || (method === 'error' && p.willRetry !== true)) {
-      this.fail(op.cancel ?? new DomainError('Codex turn 执行失败。'), method === 'error')
+    if (
+      method === 'error' ||
+      method === 'turn/failed' ||
+      (method === 'turn/completed' && turn.status === 'failed')
+    ) {
+      const detail = JSON.stringify({
+        error: p.error ?? turn.error,
+        message: p.message,
+        code: p.code,
+        status: p.status,
+        statusCode: p.statusCode
+      })
+      if (sandboxFailure.test(detail)) op.input.onSandboxFailure?.()
+      const retry = method === 'error' && p.willRetry === true
+      const issue = networkSignal(detail, retry)
+      if (issue) op.input.onNetworkIssue?.(issue)
+      if (retry) return
+      this.fail(
+        op.cancel ?? (issue ? new NetworkFailure() : new DomainError('Codex turn 执行失败。')),
+        method === 'error'
+      )
       return
     }
     if (method === 'turn/completed') {
@@ -343,6 +373,7 @@ export class CodexServer {
         return
       }
       if (turn.status !== 'completed' || turn.error || p.error) throw invalid()
+      op.input.onNetworkRecovered?.()
       const result = op.events.result(turn, this.mode === 'write')
       const token =
         op.input.version === undefined || op.identity.model === null ? undefined : randomUUID()
@@ -366,6 +397,41 @@ export class CodexServer {
       progressTurn === op.turn &&
       isTurnProgress(method, p)
     ) {
+      if (
+        method === 'item/commandExecution/outputDelta' &&
+        typeof p.itemId === 'string' &&
+        typeof p.delta === 'string'
+      ) {
+        const tails = op.sandboxCommands
+        const previous = tails.get(p.itemId)
+        if (previous !== true) {
+          const output = (previous ?? '') + p.delta
+          if (previous === undefined && tails.size >= 128) tails.delete(tails.keys().next().value!)
+          // Keep enough overlap for a split diagnostic. A hit needs no further output.
+          tails.set(
+            p.itemId,
+            sandboxFailure.test(output) ? true : Buffer.from(output.slice(-512)).toString()
+          )
+        }
+      }
+      if (method === 'item/completed') {
+        const item = record(p.item)
+        if (
+          ['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall'].includes(
+            String(item.type)
+          ) &&
+          toolFailed(item)
+        ) {
+          op.input.onToolFailure?.()
+          if (
+            failedSandboxOutput(item) ||
+            (typeof item.id === 'string' && op.sandboxCommands.get(item.id) === true)
+          )
+            op.input.onSandboxFailure?.()
+        }
+        if (typeof item.id === 'string') op.sandboxCommands.delete(item.id)
+      }
+      op.input.onNetworkRecovered?.()
       op.input.pulse()
       op.events.accept(method, p)
     }
@@ -423,6 +489,7 @@ export class CodexServer {
         resolve,
         reject,
         identity: { model: null, effort: null },
+        sandboxCommands: new Map(),
         earlyApprovals: new Set()
       }
       this.op = op
@@ -449,6 +516,7 @@ export class CodexServer {
       clearTimeout(op.grace)
       clearTimeout(op.handshake)
       input.signal.removeEventListener('abort', abort)
+      op.sandboxCommands.clear()
       op.events.flush()
     }
   }

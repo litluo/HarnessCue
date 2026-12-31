@@ -1,3 +1,4 @@
+import { NetworkFailure } from '../src/adapters/network.ts'
 import { appVersion } from '../src/contracts/tools.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -399,3 +400,32 @@ for (const harness of ['dsh', 'tokenworks'] as const)
     )
     assert.deepEqual(parse(session, first, foreign, second, totals), { totalTokens: 40 })
   })
+
+test('Codex exec recognizes failed file and MCP operations', () => {
+  for (const type of ['file_change', 'mcp_tool_call']) {
+    const [event] = harnessAdapter('codex').parseStreamLine!(
+      JSON.stringify({ type: 'item.completed', item: { type, status: 'failed' } }),
+      'stdout'
+    )
+    assert.equal(event.kind, 'tool')
+    assert.equal(event.status, 'failed')
+  }
+})
+
+test('Claude retains error status fields ahead of fetch diagnostics', () => {
+  const parse = (error: object) =>
+    harnessAdapter('claude').parseReply({
+      stdout: JSON.stringify({ type: 'result', subtype: 'error', is_error: true, errors: [error] }),
+      stderr: '',
+      code: 1
+    })
+  for (const key of ['statusCode', 'status', 'code']) {
+    assert.throws(() => parse({ [key]: 403, message: 'failed to fetch' }), /认证/)
+    assert.throws(() => parse({ [key]: 429, message: 'failed to fetch' }), /限流/)
+  }
+  assert.throws(() => parse({ statusCode: 503, message: 'offline' }), NetworkFailure)
+  assert.throws(
+    () => parse({ message: 'src/app.ts:503:8' }),
+    (error) => !(error instanceof NetworkFailure)
+  )
+})
