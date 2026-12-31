@@ -60,6 +60,8 @@ export type SessionIdentity = { fast?: boolean; model: string | null; effort: st
 type ModelOptions = SessionIdentity
 export type Launch = { prefixFlags: string[]; env?: NodeJS.ProcessEnv }
 export type CallOptions = ModelOptions & {
+  childEnv?: NodeJS.ProcessEnv
+  readOnlyDirs?: string[]
   launch?: Launch | null
   ephemeral: boolean
   appServer?: boolean
@@ -68,7 +70,13 @@ export type CallOptions = ModelOptions & {
 }
 export type { Mode as CallMode } from '../contracts/tools.ts'
 export type AgentCall = { flags: string[]; scratch?: boolean }
-export type ServerPolicy = { flags: string[]; fingerprint: string; verify: () => Promise<void> }
+export type ServerPolicy = {
+  excludeTmpdirEnvVar?: boolean
+  excludeSlashTmp?: boolean
+  flags: string[]
+  fingerprint: string
+  verify: () => Promise<void>
+}
 export type PreparedCall = AgentCall & {
   stdinReady?: { pattern: RegExp; fallbackMs: number }
   serverPolicy?: ServerPolicy

@@ -1,3 +1,4 @@
+import { claudeWriteRefsError } from '../contracts/agents.ts'
 import { statusBudget } from '../storage/tasks.ts'
 import { monitorSummary } from './monitor.ts'
 import { sanitizeActivityText } from '../adapters/redaction.ts'
@@ -152,6 +153,12 @@ export function createProtocol(runtime: Runtime) {
           if (args.mode !== undefined && args.mode !== 'write')
             return rpcError(id, -32602, 'worktree 仅支持 write 模式')
         }
+        if (
+          args.harness === 'claude' &&
+          args.read_only_dirs !== undefined &&
+          (tool.name === 'harness_run' || (tool.name === 'harness_start' && args.mode === 'write'))
+        )
+          return rpcError(id, -32602, claudeWriteRefsError)
         if (!valid(tool.inputSchema, args)) return invalid()
         const controller = new AbortController()
         const pending = active.get(id) ?? new Set<AbortController>()

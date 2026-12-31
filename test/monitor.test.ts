@@ -801,7 +801,9 @@ test('built monitor keeps version guidance through refresh and errors and clears
   assert.doesNotMatch(status.text, /（看板/)
   refresh.onclick()
   await settled()
-  assert.ok(status.text.includes('服务 ' + old + '（看板 ' + appVersion + '）'))
+  assert.ok(
+    elements['#connection-details'].text.includes('服务 ' + old + '（看板 ' + appVersion + '）')
+  )
   assert.equal(notice.textContent, warning)
   assert.ok(!notice.hidden)
   let writes = 0
@@ -1062,4 +1064,471 @@ test('network badge appears in list and title until recovery', async () => {
   elements['#refresh'].onclick()
   for (let i = 0; i < 200 && elements['#refresh'].disabled; i++) await delay(10)
   assert.doesNotMatch(elements.main.text, /网络重连中/)
+})
+
+const screenTask: Task = {
+  task_id: 'reader',
+  harness: 'codex',
+  status: 'running',
+  mode: 'read',
+  effective_mode: 'read',
+  cwd: 'workspace',
+  created_at: 1,
+  duration_ms: 1,
+  prompt: 'review',
+  read_only_dirs: ['one', 'two']
+}
+function screen(detail = screenTask, extra: object = {}) {
+  return {
+    content: [],
+    structuredContent: {
+      serverVersion: appVersion,
+      tasks: [detail],
+      detail,
+      harnesses: [],
+      sessions: [],
+      worktrees: [],
+      truncated: false,
+      ...extra
+    }
+  }
+}
+async function settledUi(elements: ReturnType<typeof mountMonitor>['elements']) {
+  for (let i = 0; i < 200 && elements['#refresh'].disabled; i++) await delay(10)
+  assert.ok(!elements['#refresh'].disabled)
+  await delay(20)
+}
+test('snapshot opts into full inventory; directories stay out of lists and respect the escaped detail budget', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  try {
+    const { call, handshake } = client(r)
+    await handshake()
+    const all = inventory()
+    const visible = all.slice(0, -1)
+    r.list = async (_args, _signal, includeAll) => (includeAll ? all : visible)
+    r.db.save({
+      ...screenTask,
+      read_only_dirs: ['token=MOCKSECRET', ...Array(15).fill('😀'.repeat(2048))]
+    })
+    const initial = (await call('harness_app_snapshot')).result.structuredContent
+    assert.equal(initial.harnesses.length, visible.length)
+    assert.ok(!('read_only_dirs' in initial.tasks[0]))
+    assert.ok(initial.detail.truncated)
+    assert.doesNotMatch(JSON.stringify(initial), /MOCKSECRET/)
+    assert.match(initial.detail.read_only_dirs[0], /REDACTED/)
+    const json = JSON.stringify(initial.detail)
+    assert.ok(Buffer.byteLength(json) + Buffer.byteLength(JSON.stringify(json)) + 8 <= 132 * 1024)
+    const full = (await call('harness_app_snapshot', { include_all_harnesses: true })).result
+      .structuredContent
+    assert.equal(full.harnesses.length, all.length)
+    assert.equal(
+      JSON.parse((await call('harness_list')).result.content[0].text).harnesses.length,
+      visible.length
+    )
+  } finally {
+    await r.close()
+  }
+})
+test('monitor preserves task disclosures, text scroll and focus across refresh and tabs', async () => {
+  let response = screen()
+  const { elements, tabs, wait, document } = mountMonitor(screen(), async () => response)
+  await wait('外部只读参考目录 · 2')
+  const panels = () => elements.main.querySelectorAll('details')
+  assert.equal(panels().length, 2)
+  for (const panel of panels()) {
+    assert.equal(panel.open, false)
+    panel.open = true
+  }
+  elements.main.querySelector('.prompt')!.scrollTop = 51
+  tabs[2].onclick()
+  tabs[0].onclick()
+  assert.ok(panels().every((p) => p.open))
+  assert.equal(elements.main.querySelector('.prompt')!.scrollTop, 51)
+  elements.main.find('派发提示词')!.focus()
+  elements['#refresh'].onclick()
+  await settledUi(elements)
+  assert.equal(document.activeElement, elements.main.find('派发提示词'))
+  response = screen({ ...screenTask, read_only_dirs: ['<tag>'] })
+  elements['#refresh'].onclick()
+  await wait('<tag>')
+  assert.ok(elements.main.find('外部只读参考目录'))
+})
+test('inventory toggle includes missing entries without granting moves or losing their slots', async () => {
+  const [a, b, c] = inventory()
+  const missing = { ...b, status: 'missing', note: 'broken' }
+  const page = screen(screenTask, {
+    tab: 'harnesses',
+    harnessOrder: [a.id, b.id, c.id],
+    harnesses: [a, missing, c]
+  })
+  const calls: Record<string, unknown>[] = []
+  const { elements, wait } = mountMonitor(page, async (params) => {
+    calls.push(params.arguments)
+    return page
+  })
+  await wait('本机入口 · 已发现 2 · 就绪 2')
+  assert.doesNotMatch(elements.main.text, /broken/)
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  await wait('未发现的入口 · 1')
+  assert.ok(elements.main.find('broken'))
+  assert.equal(elements.main.matches('↑').length, 2)
+  assert.ok(elements.main.querySelectorAll('summary').every((s) => !s.find('↑')))
+  elements.main.matches('↓')[0].onclick(new Event('click'))
+  await settledUi(elements)
+  assert.deepEqual(structuredClone(calls.at(-1)?.harness_order), [c.id, b.id, a.id])
+  elements.main.find('刷新扫描')!.onclick()
+  await settledUi(elements)
+  assert.ok(calls.every((args) => args.include_all_harnesses === true))
+  elements.main.find('仅显示本机入口')!.onclick()
+  await settledUi(elements)
+  assert.equal(calls.at(-1)?.include_all_harnesses, undefined)
+})
+test('empty inventory advises reload when the backend rejects include_all_harnesses', async () => {
+  const { elements, wait } = mountMonitor(screen(screenTask, { tab: 'harnesses' }), async () => ({
+    isError: true,
+    content: [{ type: 'text', text: 'Invalid params' }]
+  }))
+  await wait('显示全部支持的 Harness')
+  assert.match(elements.main.text, /尚未发现本机入口/)
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  await settledUi(elements)
+  assert.match(elements['#notice'].text, /重载 MCP/)
+})
+test('confirmation is revision bound and a successful reset cannot be replayed by refresh', async () => {
+  const page = screen(screenTask, {
+    tab: 'sessions',
+    sessions: [{ harness: 'claude', session_key: 'review-key', cwd: '/project', updated_at: 1 }]
+  })
+  const calls: string[] = []
+  const { elements, wait, send, document } = mountMonitor(page, async (params) => {
+    calls.push(params.name)
+    return params.name === 'harness_sessions'
+      ? { content: [{ type: 'text', text: '{}' }] }
+      : { isError: true, content: [{ type: 'text', text: 'offline' }] }
+  })
+  await wait('重置会话')
+  const trigger = elements.main.find('重置会话')!
+  trigger.focus()
+  trigger.onclick()
+  assert.equal(document.activeElement, elements['#back'])
+  assert.match(elements.p.text, /review-key.*Claude Code.*project/)
+  const stale = elements['#proceed'].onclick
+  send({ method: 'ui/notifications/tool-result', params: page })
+  await delay(30)
+  assert.ok(!elements.dialog.open)
+  stale()
+  assert.equal(calls.length, 0)
+  elements.main.find('重置会话')!.onclick()
+  elements['#proceed'].onclick()
+  await settledUi(elements)
+  assert.match(elements['#operation-text'].text, /操作已完成，但状态刷新失败，请点击刷新重试/)
+  elements['#refresh'].onclick()
+  await settledUi(elements)
+  assert.deepEqual(calls, ['harness_sessions', 'harness_app_snapshot', 'harness_app_snapshot'])
+})
+test('timeline retains a sequence anchor, reports eviction and follows selected task after busy refresh', async () => {
+  const page = (start: number, id = 'reader') => {
+    const detail = {
+      ...screenTask,
+      task_id: id,
+      activity: Array.from({ length: 20 }, (_, i) => ({
+        kind: 'phase' as const,
+        label: 'step-' + (start + i),
+        seq: start + i,
+        at: 'now'
+      }))
+    }
+    return screen(detail, { tasks: [screenTask, { ...screenTask, task_id: 'second' }] })
+  }
+  let start = 1
+  const calls: string[] = []
+  const { elements, wait } = mountMonitor(page(1), async (params) => {
+    calls.push(params.arguments.task_id)
+    await delay(25)
+    return page(start, params.arguments.task_id)
+  })
+  await wait('✓ 跟随最新')
+  await delay(20)
+  const log = () => elements.main.querySelector('.timeline')!
+  assert.equal(log().scrollTop, 600)
+  log().scrollTop = 127
+  log().onscroll()
+  assert.ok(elements.main.find('已暂停跟随'))
+  start = 3
+  elements['#refresh'].onclick()
+  await settledUi(elements)
+  assert.equal(log().scrollTop, 67)
+  assert.equal(calls[0], 'reader')
+  start = 40
+  elements['#refresh'].onclick()
+  await settledUi(elements)
+  assert.equal(log().scrollTop, 0)
+  assert.ok(elements.main.find('较早活动已移出当前快照'))
+  elements.main.find('↓ 回到底部')!.onclick()
+  assert.equal(log().scrollTop, 600)
+  log().scrollTop = 120
+  log().onscroll()
+  elements['#refresh'].onclick()
+  elements.main.querySelectorAll('.task')[1].onclick()
+  await settledUi(elements)
+  assert.equal(calls.at(-1), 'second')
+  assert.equal(log().scrollTop, 600)
+  assert.ok(elements.main.find('✓ 跟随最新'))
+})
+
+test('host input and cancellation invalidate open confirmations, failed writes stay distinct', async () => {
+  const calls: string[] = []
+  const { elements, send, wait, document } = mountMonitor(screen(), async (p) => {
+    calls.push(p.name)
+    return { isError: true, content: [{ type: 'text', text: 'denied' }] }
+  })
+  await wait('取消任务')
+  const trigger = elements.main.find('取消任务')!
+  trigger.onclick()
+  elements['#back'].onclick()
+  assert.equal(document.activeElement, trigger)
+  trigger.onclick()
+  elements['#proceed'].onclick()
+  await settledUi(elements)
+  assert.match(elements['#operation-text'].text, /操作调用失败.*denied/)
+  assert.match(elements['#connection-details'].text, /连续失败 0/)
+  assert.match(elements['#status'].text, /已连接/)
+  for (const method of ['ui/notifications/tool-input', 'ui/notifications/tool-cancelled']) {
+    triggerVisible()
+    const stale = elements['#proceed'].onclick
+    send({ method, params: method.endsWith('input') ? { arguments: { tab: 'tasks' } } : {} })
+    await delay(40)
+    assert.ok(!elements.dialog.open, method)
+    stale()
+    if (method.endsWith('input')) {
+      send({ method: 'ui/notifications/tool-result', params: screen() })
+      await wait('取消任务')
+    }
+  }
+  function triggerVisible() {
+    elements.main.find('取消任务')!.onclick()
+    assert.ok(elements.dialog.open)
+  }
+  assert.deepEqual(calls, ['harness_cancel'])
+})
+
+test('queued task selection preserves write outcomes without redundant snapshot calls', async () => {
+  const second = { ...screenTask, task_id: 'second' }
+  const tasks = [screenTask, second]
+  for (const failed of [true, false]) {
+    const calls: string[] = []
+    let offline = !failed
+    const { elements, wait } = mountMonitor(screen(screenTask, { tasks }), async (p) => {
+      calls.push(p.name)
+      if (p.name === 'harness_cancel') {
+        await delay(40)
+        return failed
+          ? { isError: true, content: [{ type: 'text', text: 'denied' }] }
+          : { content: [{ type: 'text', text: '{}' }] }
+      }
+      assert.equal(p.arguments.task_id, 'second')
+      if (offline) return { isError: true, content: [{ type: 'text', text: 'offline' }] }
+      return screen(second, { tasks })
+    })
+    await wait('取消任务')
+    elements.main.find('取消任务')!.onclick()
+    elements['#proceed'].onclick()
+    elements.main.querySelectorAll('.task')[1].onclick()
+    await settledUi(elements)
+    const outcome = elements['#operation-text']
+    assert.deepEqual(calls, ['harness_cancel', 'harness_app_snapshot'])
+    assert.match(outcome.text, failed ? /操作调用失败.*denied/ : /操作已完成，但状态刷新失败/)
+    elements['#refresh'].onclick()
+    await settledUi(elements)
+    assert.match(outcome.text, failed ? /操作调用失败.*denied/ : /操作已完成，但状态刷新失败/)
+    offline = false
+    elements['#refresh'].onclick()
+    await settledUi(elements)
+    assert.match(outcome.text, failed ? /操作调用失败.*denied/ : /状态已刷新/)
+    elements['#dismiss-operation'].onclick()
+    assert.ok(elements['#operation'].hidden)
+  }
+})
+test('failed full inventory toggles retry the same target and preserve capability diagnostics', async () => {
+  const page = screen(screenTask, { tab: 'harnesses' })
+  const reasons = [
+    'timeout include_all_harnesses',
+    '-32602 Invalid params: host missing io.modelcontextprotocol/ui',
+    '-32602',
+    'unauthorized include_all_harnesses',
+    'Invalid params: Not authorized to call harness_app_snapshot',
+    'Invalid params: Not connected',
+    'Invalid params: Host does not support serverTools',
+    'Invalid params: unspecified host failure',
+    '-32000 Server busy (include_all_harnesses=true)',
+    '-32603 Internal error processing request: {"include_all_harnesses":true}'
+  ]
+  const legacyReasons = ['-32602 Invalid params', 'unsupported parameter include_all_harnesses']
+  let count = 0
+  const allErrors = [...reasons, ...legacyReasons]
+  const { elements, wait } = mountMonitor(page, async (p) => {
+    assert.equal(p.arguments.include_all_harnesses, true)
+    const text = allErrors[count++]
+    return text ? { isError: true, content: [{ type: 'text', text }] } : page
+  })
+  await wait('显示全部支持的 Harness')
+  for (const reason of reasons) {
+    elements.main.find('显示全部支持的 Harness')!.onclick()
+    await settledUi(elements)
+    assert.doesNotMatch(elements['#notice'].text, /后台不支持显示全部/)
+    assert.ok(
+      elements['#notice'].text.includes(
+        /unauthorized|not authorized/i.test(reason) ? '未授权' : reason
+      )
+    )
+  }
+  for (const _ of legacyReasons) {
+    elements.main.find('显示全部支持的 Harness')!.onclick()
+    await settledUi(elements)
+    assert.match(elements['#notice'].text, /后台不支持显示全部入口/)
+  }
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  await wait('仅显示本机入口')
+  assert.equal(count, allErrors.length + 1)
+})
+test('tab navigation restores remembered content focus only on entry', async () => {
+  const page = screen(screenTask, { harnesses: inventory() })
+  const { elements, tabs, document, wait } = mountMonitor(page, async () => page)
+  await wait('派发提示词')
+  elements.main.find('派发提示词')!.focus()
+  tabs[1].focus()
+  tabs[1].onclick()
+  assert.equal(document.activeElement, tabs[1])
+  elements.main.find('刷新扫描')!.focus()
+  tabs[0].focus()
+  tabs[0].onclick()
+  assert.equal(document.activeElement, elements.main.find('派发提示词'))
+  tabs[1].focus()
+  tabs[1].onclick()
+  assert.equal(document.activeElement, elements.main.find('刷新扫描'))
+  elements['#refresh'].focus()
+  elements['#refresh'].onclick()
+  await settledUi(elements)
+  assert.equal(document.activeElement, elements['#refresh'])
+})
+
+test('queued selection waits for Worktree preflight and never erases its outcome', async () => {
+  const tree = {
+    worktree_id: 'wt',
+    repo_root: 'repo',
+    worktree_path: 'tree',
+    base_commit: 'abc',
+    status: 'retained' as const,
+    changed_files: [],
+    changed_files_total: 0,
+    diff_stat: ''
+  }
+  const current = { ...screenTask, status: 'succeeded' as const, worktree: tree }
+  const second = { ...screenTask, task_id: 'second' }
+  const tasks = [current, second]
+  for (const scenario of ['denied', 'clean', 'dirty', 'back']) {
+    const calls: string[] = []
+    const { elements, wait } = mountMonitor(screen(current, { tasks }), async (p) => {
+      if (p.name === 'harness_app_snapshot') {
+        calls.push('snapshot')
+        assert.equal(p.arguments.task_id, 'second')
+        return screen(second, { tasks })
+      }
+      assert.equal(p.name, 'harness_worktrees')
+      assert.equal(p.arguments.worktree_id, 'wt')
+      if (p.arguments.dry_run) {
+        calls.push('preflight')
+        await delay(25)
+        if (scenario === 'denied')
+          return { isError: true, content: [{ type: 'text', text: 'denied' }] }
+        return {
+          content: [],
+          structuredContent:
+            scenario === 'clean'
+              ? { would_remove: ['wt'] }
+              : { skipped_dirty: ['wt'], confirm_token: 'token', worktrees: [tree] }
+        }
+      }
+      calls.push('remove')
+      if (scenario === 'dirty') assert.equal(p.arguments.confirm_token, 'token')
+      return { content: [], structuredContent: { removed: 1 } }
+    })
+    await wait('清理 Worktree')
+    elements.main.find('清理 Worktree')!.onclick()
+    elements['#proceed'].onclick()
+    elements.main.querySelectorAll('.task')[1].onclick()
+    if (scenario === 'dirty' || scenario === 'back') {
+      await settledUi(elements)
+      assert.deepEqual(calls, ['preflight'])
+      assert.ok(elements.dialog.open)
+      assert.match(elements.p.text, /强制清理 wt/)
+      elements[scenario === 'dirty' ? '#proceed' : '#back'].onclick()
+    }
+    await settledUi(elements)
+    assert.deepEqual(calls, [
+      'preflight',
+      ...(['clean', 'dirty'].includes(scenario) ? ['remove'] : []),
+      'snapshot'
+    ])
+    if (scenario === 'denied')
+      assert.match(elements['#operation-text'].text, /清理预检失败.*denied/)
+    else if (scenario === 'back') assert.match(elements['#operation-text'].text, /尚未执行清理/)
+    else assert.match(elements['#operation-text'].text, /操作已完成/)
+  }
+})
+test('selection queued during successful inventory expansion inherits the accepted filter', async () => {
+  const second = { ...screenTask, task_id: 'second' }
+  const tasks = [screenTask, second]
+  const calls: Record<string, unknown>[] = []
+  const { elements, tabs, wait } = mountMonitor(
+    screen(screenTask, { tasks, tab: 'harnesses' }),
+    async (p) => {
+      calls.push(p.arguments)
+      await delay(35)
+      return screen(p.arguments.task_id ? second : screenTask, { tasks })
+    }
+  )
+  await wait('显示全部支持的 Harness')
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  tabs[0].onclick()
+  elements.main.querySelectorAll('.task')[1].onclick()
+  await settledUi(elements)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].task_id, 'second')
+  assert.ok(calls.every((p) => p.include_all_harnesses === true))
+  tabs[1].onclick()
+  assert.ok(elements.main.find('仅显示本机入口'))
+})
+test('queued follow-up failure keeps accepted expansion button and inventory synchronized', async () => {
+  const second = { ...screenTask, task_id: 'second' }
+  const tasks = [screenTask, second]
+  const all = inventory()
+  const visible = all.slice(0, -1)
+  const calls: Record<string, unknown>[] = []
+  const { elements, tabs, wait } = mountMonitor(
+    screen(screenTask, { tasks, harnesses: visible, tab: 'harnesses' }),
+    async (p) => {
+      calls.push(p.arguments)
+      await delay(25)
+      if (calls.length === 2)
+        return { isError: true, content: [{ type: 'text', text: 'network failed' }] }
+      return screen(screenTask, {
+        tasks,
+        harnesses: p.arguments.include_all_harnesses ? all : visible
+      })
+    }
+  )
+  await wait('显示全部支持的 Harness')
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  tabs[0].onclick()
+  elements.main.querySelectorAll('.task')[1].onclick()
+  tabs[1].onclick()
+  await settledUi(elements)
+  assert.equal(calls.length, 2)
+  assert.ok(elements.main.find('仅显示本机入口'))
+  elements.main.find('仅显示本机入口')!.onclick()
+  await settledUi(elements)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].include_all_harnesses, undefined)
+  assert.ok(elements.main.find('显示全部支持的 Harness'))
 })

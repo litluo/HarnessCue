@@ -13,7 +13,7 @@ import { boundedTasks, safeTask } from '../storage/tasks.ts'
 import { bounded, sanitizeActivityText } from '../adapters/redaction.ts'
 import { visibleHarness, harnessInventory } from '../harnesses/index.ts'
 import { isEffortId, isModelId } from '../harnesses/models.ts'
-import type { HarnessId } from '../contracts/agents.ts'
+import { claudeWriteRefsError, type HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
 import type { Task, Start, Inputs, SessionFilter, WorktreeResult } from '../contracts/tools.ts'
 import { Storage, replyPage, promptPreview } from '../storage/index.ts'
@@ -58,11 +58,25 @@ type Job = {
 const writePath = (job: Job) => job.plan?.summary.worktree_path ?? job.task.cwd
 const overlaps = (a: string, b: string) => containsPath(a, b) || containsPath(b, a)
 
-export function directory(path: string) {
+export function directory(path: string, field = 'cwd') {
   try {
     if (path.trim() && statSync(path).isDirectory()) return realpathSync.native(path)
   } catch {}
-  throw new DomainError('cwd 必须是存在且可访问的目录。')
+  throw new DomainError(field + ' 必须是存在且可访问的目录。')
+}
+function checkWorktreeRefs(plan: WorktreePlan, refs?: string[]) {
+  for (const dir of refs ?? []) {
+    const current = directory(dir, 'read_only_dirs')
+    if (
+      current !== dir ||
+      [plan.summary.repo_root, plan.summary.worktree_path, plan.common].some((root) =>
+        overlaps(current, root)
+      )
+    )
+      throw new DomainError(
+        'read_only_dirs 目录已变化或与 Worktree、主仓库、Git 公共管理目录重叠。'
+      )
+  }
 }
 type RunnerOptions = { readOnly?: boolean }
 function pendingCopy(task: Task) {
@@ -99,10 +113,14 @@ export class Runner {
     for (const { id } of harnessAdapters)
       this.scans.set(id, harnessInventory(undefined, { id, signal: this.shutdownSignal }))
   }
-  async list({ harness, refresh }: Inputs['harness_list'] = {}, signal?: AbortSignal) {
+  async list(
+    { harness, refresh }: Inputs['harness_list'] = {},
+    signal?: AbortSignal,
+    includeAll = false
+  ) {
     const scans = harness ? [this.scans.get(harness)!] : [...this.scans.values()]
     const rows = (await Promise.all(scans.map((scan) => scan(refresh, signal)))).flat()
-    return harness ? rows : rows.filter(visibleHarness)
+    return harness || includeAll ? rows : rows.filter(visibleHarness)
   }
   private writeBlockReason(cwd: string, taskId?: string) {
     for (const [blocked, reason] of this.blockedWrites) {
@@ -146,6 +164,29 @@ export class Runner {
       throw new DomainError('worktree 隔离不支持 session_key。')
     if (mode === 'write' && !isolated) this.checkWrite(cwd)
     const capabilities = harnessAdapter(harness).capabilities
+    let refs: string[] | undefined
+    if (input.read_only_dirs !== undefined) {
+      if (mode === 'text')
+        throw new DomainError('read_only_dirs 仅支持 read 或 write 模式，不支持 text 模式。')
+      if (!capabilities.supportsWorkspaceRead)
+        throw new DomainError(harness + ' 不支持工作区读取，无法使用 read_only_dirs。')
+      if (mode === 'write' && harness === 'claude') throw new DomainError(claudeWriteRefsError)
+      const dirs = input.read_only_dirs
+      if (!Array.isArray(dirs) || !dirs.length || dirs.length > 16)
+        throw new DomainError('read_only_dirs 必须包含 1–16 个目录。')
+      const key = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path)
+      const unique = new Map<string, string>()
+      for (const path of dirs) {
+        if (typeof path !== 'string' || !path.trim() || path.length > 4096)
+          throw new DomainError('read_only_dirs 目录无效。')
+        const dir = directory(path, 'read_only_dirs')
+        if (mode === 'read' && key(dir) === key(cwd)) continue
+        if (mode === 'write' && overlaps(dir, cwd))
+          throw new DomainError('read_only_dirs 不得与主写入目录重叠。')
+        unique.set(key(dir), dir)
+      }
+      if (unique.size) refs = [...unique.keys()].sort().map((k) => unique.get(k)!)
+    }
     if (input.fast !== undefined && !capabilities.supportsFast)
       throw new DomainError(harness + ' 当前入口不支持显式 fast 参数。')
     if (effort && !capabilities.supportsEffort)
@@ -194,8 +235,10 @@ export class Runner {
         throw new DomainError('待补写任务过多，请检查 SQLite。')
     }
     const plan = isolated ? planWorktree(cwd) : undefined
+    if (plan) checkWorktreeRefs(plan, refs)
     if (plan) this.checkWrite(plan.summary.worktree_path)
     const task: Task = {
+      ...(refs ? { read_only_dirs: refs } : {}),
       prompt: promptPreview(input.prompt),
       isolation: input.isolation,
       task_id: randomUUID(),
@@ -388,6 +431,7 @@ export class Runner {
       job.timer = setTimeout(() => this.stop(job, 'timeout'), input.timeout_sec * 1000)
     try {
       if (job.plan) {
+        checkWorktreeRefs(job.plan, task.read_only_dirs)
         this.db.worktrees.register(task.task_id, job.plan.summary)
         tree = this.db.worktrees.get(job.plan.summary.worktree_id)!
         task.worktree = tree.summary
@@ -405,9 +449,14 @@ export class Runner {
         })
       if (task.effective_mode === 'read')
         harnessAdapter(task.harness).preflightRead?.(task.cwd, task.cwd)
+      for (const dir of task.read_only_dirs ?? [])
+        harnessAdapter(task.harness).preflightRead?.(dir, turn.workspace ?? task.cwd)
       const scan = this.scans.get(task.harness)!
-      const extraRoots = harnessAdapter(task.harness).protectedTempRoots?.()
-      const probeRoot = extraRoots
+      const extraRoots = [
+        ...(harnessAdapter(task.harness).protectedTempRoots?.() ?? []),
+        ...(task.read_only_dirs ?? [])
+      ]
+      const probeRoot = extraRoots.length
         ? await safeTempRoot([
             ...extraRoots,
             ...(task.worktree ? [task.worktree.repo_root, task.worktree.worktree_path] : [task.cwd])

@@ -103,6 +103,7 @@ const fastHarness = choice(
 const base = {
   harness,
   prompt: string(1048576),
+  read_only_dirs: { type: 'array', items: cwd, minItems: 1, maxItems: 16 } as Schema,
   cwd,
   session_key,
   fast: boolean,
@@ -151,6 +152,36 @@ managed.anyOf = [
     'worktree_id'
   )
 ]
+function referenceBranches(branch: Schema, writeMode: boolean) {
+  const { read_only_dirs, ...plain } = branch.properties!
+  const required = branch.required!
+  const without = object(plain, ...required)
+  if (writeMode)
+    return [
+      without,
+      object(
+        { ...plain, read_only_dirs, harness: choice('codex', 'dsh', 'tokenworks') },
+        ...required,
+        'read_only_dirs'
+      )
+    ]
+  const refs = {
+    ...plain,
+    read_only_dirs,
+    harness: choice('codex', 'claude', 'dsh', 'tokenworks'),
+    mode: choice('read')
+  }
+  return [
+    without,
+    object(refs, ...required, 'read_only_dirs', 'mode'),
+    object(refs, ...required, 'read_only_dirs', 'cwd')
+  ]
+}
+function readSchema() {
+  const schema = object(read, 'harness', 'prompt')
+  schema.anyOf = referenceBranches(schema, false)
+  return schema
+}
 function writeSchema(asyncTask: boolean) {
   const mode: Record<string, Schema> = asyncTask
     ? { mode: choice('write'), allow_fallback: boolean }
@@ -169,7 +200,11 @@ function writeSchema(asyncTask: boolean) {
     object({ ...base, ...mode, isolation: choice('inplace') }, 'cwd', ...required),
     object({ ...isolated, ...mode, isolation: choice('worktree') }, 'cwd', 'isolation', ...required)
   ]
-  if (asyncTask) schema.anyOf.push(object({ ...read, isolation: choice('inplace') }))
+  schema.anyOf = schema.anyOf.flatMap((branch) => referenceBranches(branch, true))
+  if (asyncTask)
+    schema.anyOf.push(
+      ...referenceBranches(object({ ...read, isolation: choice('inplace') }), false)
+    )
   return schema
 }
 function tool(
@@ -183,7 +218,7 @@ function tool(
     name,
     description: ['harness_ask', 'harness_start', 'harness_run'].includes(name)
       ? description +
-        ' timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。network_timeout_sec 仅限制连续网络中断，默认 300 秒，0 关闭。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
+        ' read_only_dirs 为可选外部只读参考目录列表（1–16 个），Codex、DSH 和词元工坊支持 read 和 write（含 worktree），Claude Code 仅支持 read，不支持 text 或无工作区读取能力的入口。 timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。network_timeout_sec 仅限制连续网络中断，默认 300 秒，0 关闭。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
       : description,
     inputSchema: inputSchema.properties?.fast
       ? {
@@ -277,6 +312,7 @@ export const tools = [
       '获取看板快照，可保存本机入口展示顺序，空数组恢复默认。',
       object({
         harness_order: { type: 'array', items: harness, minItems: 0, maxItems: 32 },
+        include_all_harnesses: boolean,
         refresh_harnesses: boolean,
         task_id,
         limit: integer(1, 100)
@@ -294,7 +330,7 @@ export const tools = [
   tool(
     'harness_ask',
     '同步只读问答。有 cwd 默认 read，否则 text。显式 read 需 allow_fallback:true 才能降级为 text，默认 read 可传 false 禁止降级。',
-    object(read, 'harness', 'prompt'),
+    readSchema(),
     true,
     true
   ),
@@ -355,7 +391,7 @@ export function availableTools(apps: boolean, readOnly: boolean) {
         return tool(
           t.name,
           '异步只读委派。有 cwd 默认 read，否则 text。显式 read 需 allow_fallback:true 才能降级，默认 read 可传 false 禁止降级。返回 task_id、请求和实际模式。',
-          object(read, 'harness', 'prompt'),
+          readSchema(),
           true,
           true
         )

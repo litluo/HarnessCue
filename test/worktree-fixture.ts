@@ -1,5 +1,6 @@
 import type { TestContext } from 'node:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { mkdirSync, writeFileSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { setup } from './helpers.ts'
 import type { Runner } from '../src/runner/index.ts'
@@ -15,6 +16,16 @@ export function env(t: TestContext, key: string, value: string) {
   })
 }
 
+export function isolatedRef(t: TestContext, root: string) {
+  const temp = join(root, 'writable-temp')
+  mkdirSync(temp)
+  for (const key of ['TEMP', 'TMP', 'TMPDIR']) env(t, key, temp)
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.platform === 'win32' ? root : homedir(), 'hc-reference-'))
+  )
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  return dir
+}
 export async function fixture(t: TestContext, large = false) {
   const { cwd: repo, root } = setup(t)
   const trees = join(root, 'external trees'),

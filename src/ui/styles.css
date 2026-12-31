@@ -5,7 +5,7 @@
   --tint: #eaf0f8;
   --ink: #182331;
   --body: #465569;
-  --dim: #657589;
+  --dim: #5c6c80;
   --line: #d4dce6;
   --rule: #e7ebf0;
   --blue: #2159bc;
@@ -40,8 +40,27 @@
   --amber: #ffca76;
   --red: #ff929e;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --paper: #15191f;
+    --wash: #1d232c;
+    --tint: #293443;
+    --ink: #eef2fa;
+    --body: #c3cfdf;
+    --dim: #9aa9bf;
+    --line: #404957;
+    --rule: #303945;
+    --blue: #8ebaff;
+    --green: #62d3af;
+    --amber: #ffca76;
+    --red: #ff929e;
+  }
+}
 * {
   box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 body {
   margin: 0 auto;
@@ -69,7 +88,7 @@ button:hover,
 button[aria-current="true"] {
   background: var(--hover);
 }
-button:focus-visible {
+:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -97,7 +116,7 @@ header,
 .brand {
   font-weight: 700;
   letter-spacing: -0.45px;
-  font-size: 18px;
+  font-size: 16px;
 }
 .brand svg {
   color: #2d64cc;
@@ -132,12 +151,15 @@ time {
   font-variant-numeric: tabular-nums;
 }
 #status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--panel);
   padding: 6px 10px;
   border-radius: 6px;
   line-height: 1.6;
   overflow-wrap: anywhere;
-  margin: 10px 0;
+  margin: 0;
 }
 #notice,
 .warning,
@@ -189,7 +211,7 @@ time {
 }
 .split {
   display: grid;
-  grid-template-columns: minmax(220px, 38%) minmax(0, 1fr);
+  grid-template-columns: clamp(240px, 32%, 340px) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -217,7 +239,7 @@ details {
   width: 100%;
   border: 0;
   border-radius: 0;
-  padding: 11px 12px;
+  padding: 8px 10px;
 }
 .task + .task,
 .model + .model {
@@ -317,7 +339,8 @@ pre {
 }
 .move {
   padding: 1px 6px;
-  min-width: 26px;
+  min-width: 28px;
+  min-height: 28px;
   line-height: 1.4;
   color: var(--accent);
 }
@@ -355,7 +378,7 @@ dialog .controls {
 dialog::backdrop {
   background: #10182866;
 }
-@media (max-width: 630px) {
+@media (max-width: 720px) {
   body {
     padding: 10px;
   }
@@ -413,4 +436,51 @@ dialog::backdrop {
 }
 .worktree button {
   margin-top: 8px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.connection {
+  padding: 0;
+  margin: 6px 0 9px;
+  border: 0;
+}
+#connection-details {
+  padding: 4px 10px;
+}
+.harness-card {
+  position: relative;
+}
+.harness-card:has(.order-controls) summary {
+  padding-right: 76px;
+  min-height: 28px;
+}
+.order-controls {
+  position: absolute;
+  right: 10px;
+  top: 9px;
+}
+.ref {
+  display: block;
+  user-select: text;
+}
+.timeline {
+  position: relative;
+  overflow-anchor: none;
+}
+.follow {
+  font-size: 12px;
+  color: var(--sub);
+}
+.anchor-note {
+  color: var(--warn);
+}
+.task .meta,
+.task .sub {
+  margin-top: 2px;
 }

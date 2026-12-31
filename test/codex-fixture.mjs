@@ -55,6 +55,7 @@ function handle(line) {
       existsSync(join(root, 'refuse')) || !flags.includes('mcp_servers.discovered.enabled=false')
     respond(id, {
       config: {
+        sandbox_workspace_write: settings().sandbox,
         service_tier: tier,
         mcp_servers: { discovered: { command: 'never', enabled } },
         model: settings().noConfig ? undefined : 'alpha'

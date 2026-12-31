@@ -23,6 +23,9 @@ export function compactWorktree<T extends WorktreeSummary>(tree: T): T {
 export function safeTask(task: Task): Task {
   return {
     ...task,
+    ...(task.read_only_dirs
+      ? { read_only_dirs: task.read_only_dirs.map(sanitizeActivityText) }
+      : {}),
     worktree: task.worktree && safeWorktree(task.worktree),
     ...(task.network_issue && {
       network_issue: {
@@ -62,6 +65,10 @@ export function boundedTasks(rows: Iterable<Task>, count: number, remaining = st
     const budget = Math.floor(remaining / Math.max(1, count - result.length))
     let task = displayTask(row)
     delete task.prompt
+    if (task.read_only_dirs && size(task) > budget) {
+      task.truncated = true
+      delete task.read_only_dirs
+    }
     if (size(task) > budget) {
       task = { ...task, truncated: true }
       if (task.reply && task.reply.length > budget / 8)

@@ -35,7 +35,11 @@ else {
   let prompt = ''
   for await (const chunk of process.stdin) prompt += chunk
   appendFileSync(process.env.FIXTURE_ROOT + '/invocations', prompt + '\n')
-  if (process.env.FIXTURE_CODEX && args.includes('exec')) {
+  const instruction = prompt.trimEnd().split(/\r?\n/).at(-1)
+  if (instruction === 'worktree-change' && process.env.FIXTURE_WORKTREE === 'yes')
+    prompt = instruction
+  const codexExec = process.env.FIXTURE_CODEX && args.includes('exec')
+  if (codexExec && prompt !== 'worktree-change') {
     console.log(JSON.stringify({ type: 'thread.started', thread_id: 'persistent' }))
     console.log(
       JSON.stringify({
@@ -192,6 +196,11 @@ else {
     } else {
       await new Promise((resolve) => setTimeout(resolve, 150))
       if (prompt === 'worktree-fail') process.exit(2)
+      if (codexExec) {
+        send({ type: 'item.completed', item: { type: 'agent_message', text: 'changed' } })
+        send({ type: 'turn.completed' })
+        process.exit(0)
+      }
       send({
         type: 'result',
         session_id,

@@ -11,6 +11,7 @@ import {
   type MonitorTab,
   type Snapshot
 } from '../contracts/tools.ts'
+import { harnessNames } from '../contracts/agents.ts'
 import { treeRisk, active, harnesses, sessions, tasks } from './views.ts'
 
 const app = new App({ name: 'HarnessCue Monitor', version: appVersion })
@@ -22,7 +23,6 @@ const auto = document.querySelector<HTMLInputElement>('#auto')!
 const dialog = document.querySelector('dialog')!
 const tabs = document.querySelectorAll<HTMLButtonElement>('nav button')
 let tab: MonitorTab = 'tasks',
-  selected: string | undefined,
   data: Snapshot | undefined
 let connected = false,
   busy = false,
@@ -32,6 +32,25 @@ let failures = 0,
   lastUpdate = '',
   revision = 0
 
+const state = {
+  selectedTaskId: undefined as string | undefined,
+  displayedTaskId: undefined as string | undefined,
+  pendingTaskId: undefined as string | undefined,
+  renderedTab: tab as MonitorTab,
+  all: false,
+  following: true,
+  anchor: undefined as { seq: string; offset: number } | undefined,
+  focus: new Map<MonitorTab, string>(),
+  expanded: new Set<string>(),
+  scroll: new Map<string, number>()
+}
+let confirmation:
+  | { revision: number; operation: string; target: string; trigger?: HTMLElement; run: () => void }
+  | undefined
+const back = document.querySelector<HTMLButtonElement>('#back')!
+const proceed = document.querySelector<HTMLButtonElement>('#proceed')!
+const details = document.querySelector<HTMLElement>('#connection-details')!
+const announce = document.querySelector<HTMLElement>('#announce')!
 function theme(ctx?: Partial<McpUiHostContext>) {
   if (ctx?.theme) applyDocumentTheme(ctx.theme)
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables)
@@ -68,6 +87,16 @@ function mismatchedVersion() {
   const version = data?.serverVersion
   return version && version !== appVersion ? version : undefined
 }
+const operation = document.querySelector<HTMLElement>('#operation')!
+const operationText = document.querySelector<HTMLElement>('#operation-text')!
+let operationState: 'success' | 'failed' | 'stale' | undefined
+function outcome(kind?: typeof operationState, text = '') {
+  operationState = kind
+  operation.hidden = !kind
+  operationText.textContent = text
+  operationText.className = kind === 'success' ? 'succeeded' : 'failed'
+}
+document.querySelector<HTMLButtonElement>('#dismiss-operation')!.onclick = () => outcome()
 function message(text = '') {
   const version = mismatchedVersion()
   let warning = ''
@@ -90,44 +119,83 @@ function fail(error: unknown) {
 }
 function schedule() {
   clearTimeout(timer)
-  const enabled = connected && !stopped && !busy && auto.checked && !document.hidden && !dialog.open
+  const enabled = connected && !stopped && auto.checked && !document.hidden && !dialog.open
   const hot = data?.tasks.some(active) || (data?.detail && active(data.detail))
-  const state = busy
-    ? '更新中…'
-    : !enabled
-      ? '自动刷新已暂停'
-      : hot
-        ? '每 2.5 秒更新'
-        : '空闲 · 每 30 秒更新'
+  const interval = failures ? [5000, 10000, 30000][Math.min(2, failures - 1)] : hot ? 2500 : 30000
+  const connection = !connected || stopped ? '未连接' : failures ? '刷新失败' : '已连接'
+  if (announce.textContent !== connection) announce.textContent = connection
   status.textContent = [
-    state,
-    `服务 ${data?.serverVersion ?? '—'}` + (mismatchedVersion() ? `（看板 ${appVersion}）` : ''),
+    connection,
     data ? (data.readOnly ? '只读' : '完整') : '模式待确认',
-    connected && !stopped ? '已连接' : '未连接',
-    '最近成功刷新 ' + (lastUpdate || '—'),
-    '连续失败 ' + failures + ' 次',
+    enabled ? '每 ' + interval / 1000 + ' 秒刷新' : '自动刷新暂停',
+    lastUpdate || '—',
     data?.truncated && '快照已截断'
   ]
     .filter(Boolean)
-    .join('  ·  ')
+    .join(' · ')
+  details.textContent =
+    '服务 ' +
+    (data?.serverVersion ?? '—') +
+    '（看板 ' +
+    appVersion +
+    '） · 最近成功刷新 ' +
+    (lastUpdate || '—') +
+    ' · 连续失败 ' +
+    failures +
+    ' 次'
   refreshButton.disabled = !connected || busy || stopped
-  if (enabled) timer = window.setTimeout(() => void refresh(), hot ? 2500 : 30000)
+  if (enabled && !busy) timer = window.setTimeout(() => void refresh(undefined, {}, true), interval)
 }
-function confirmAction(text: string, run: () => void) {
-  if (busy || stopped) return
-  dialog.querySelector('p')!.textContent = text
-  dialog.querySelector<HTMLButtonElement>('#proceed')!.onclick = () => {
-    run()
+let closing = false
+function dismiss() {
+  const trigger = confirmation?.trigger
+  confirmation = undefined
+  proceed.onclick = null
+  if (dialog.open) {
+    closing = true
     dialog.close()
   }
+  trigger?.focus({ preventScroll: true })
+}
+function invalidate() {
+  revision++
+  outcome()
+  state.pendingTaskId = undefined
+  dismiss()
+}
+function confirmAction(operation: string, target: string, text: string, run: () => void) {
+  if (busy || stopped || dialog.open) return
+  const context = {
+    revision,
+    operation,
+    target,
+    trigger: document.activeElement instanceof HTMLElement ? document.activeElement : undefined,
+    run
+  }
+  confirmation = context
+  dialog.querySelector('p')!.textContent = text
+  proceed.onclick = () => {
+    if (confirmation !== context || context.revision !== revision || stopped || !dialog.open) return
+    dismiss()
+    context.run()
+  }
   dialog.showModal()
+  back.focus()
   schedule()
 }
 function reset(item?: MonitorSession) {
   const filter = item ? { session_key: item.session_key, harness: item.harness, cwd: item.cwd } : {}
   confirmAction(
+    'reset',
+    JSON.stringify(filter),
     item
-      ? '重置 ' + item.session_key + ' 在 ' + item.cwd + ' 的会话绑定？'
+      ? '重置 ' +
+          item.session_key +
+          ' · ' +
+          harnessNames[item.harness] +
+          ' 在 ' +
+          item.cwd +
+          ' 的会话绑定？'
       : '重置所有会话绑定？包括未在当前快照显示的绑定。',
     () => {
       void refresh('harness_sessions', { action: 'reset', ...filter })
@@ -136,91 +204,201 @@ function reset(item?: MonitorSession) {
 }
 function cancel(task_id: string) {
   confirmAction(
+    'cancel',
+    task_id,
     '取消任务 ' + task_id + '？已写入的文件将保留。',
     () => void refresh('harness_cancel', { task_id })
   )
 }
+function resumePending() {
+  if (state.pendingTaskId && !stopped && !busy && !dialog.open) {
+    state.pendingTaskId = undefined
+    void refresh()
+  } else schedule()
+}
 function removeTree(worktree_id: string) {
   const args = { action: 'remove', worktree_id }
-  confirmAction('确认检查并清理 ' + worktree_id + '？仅自动移除干净的工作树。', async () => {
-    if (!connected || busy || stopped) return
-    const current = revision
-    busy = true
-    message()
-    schedule()
-    let result: WorktreeResult
-    try {
-      result = await call('harness_worktrees', { ...args, dry_run: true })
-    } catch (error) {
-      fail(error)
-      return
-    } finally {
-      busy = false
+  confirmAction(
+    'remove',
+    worktree_id,
+    '确认检查并清理 ' + worktree_id + '？仅自动移除干净的工作树。',
+    async () => {
+      if (!connected || busy || stopped) return
+      const current = revision
+      busy = true
+      message()
       schedule()
+      let result: WorktreeResult | undefined
+      try {
+        result = await call('harness_worktrees', { ...args, dry_run: true })
+      } catch (error) {
+        if (current === revision && !stopped) outcome('failed', '清理预检失败：' + String(error))
+      } finally {
+        busy = false
+      }
+      if (stopped || current !== revision || !result) return resumePending()
+      // Finish the original preflight before letting the queued selection change the view.
+      if (result?.skipped_dirty?.includes(worktree_id)) {
+        const confirm_token = result.confirm_token
+        if (!confirm_token) {
+          outcome('failed', '预检缺少状态令牌，已停止清理。请重新预检。')
+          return resumePending()
+        }
+        outcome('success', '清理预检已完成，尚未执行清理。')
+        const tree = result.worktrees?.find((item) => item.worktree_id === worktree_id)
+        confirmAction(
+          'force',
+          worktree_id,
+          '强制清理 ' +
+            worktree_id +
+            '？' +
+            treeRisk(tree) +
+            '。预检发现风险，可能另有忽略文件或索引异常。将永久丢弃未保存文件和未保留的提交。确认已备份并强制移除？',
+          () => void refresh('harness_worktrees', { ...args, force: true, confirm_token })
+        )
+      } else if (result?.would_remove?.includes(worktree_id) && !result.skipped_dirty?.length)
+        await refresh('harness_worktrees', args)
+      else {
+        outcome('failed', '预检未确认可清理，请刷新后重试。')
+        resumePending()
+      }
     }
-    if (stopped || current !== revision) return
-    if (result?.skipped_dirty?.includes(worktree_id)) {
-      const confirm_token = result.confirm_token
-      if (!confirm_token) return message('预检缺少状态令牌，已停止清理。请重新预检。')
-      const tree = result.worktrees?.find((item) => item.worktree_id === worktree_id)
-      confirmAction(
-        '强制清理 ' +
-          worktree_id +
-          '？' +
-          treeRisk(tree) +
-          '。预检发现风险，可能另有忽略文件或索引异常。将永久丢弃未保存文件和未保留的提交。确认已备份并强制移除？',
-        () => void refresh('harness_worktrees', { ...args, force: true, confirm_token })
-      )
-    } else if (result?.would_remove?.includes(worktree_id) && !result.skipped_dirty?.length)
-      await refresh('harness_worktrees', args)
-    else message('预检未确认可清理，请刷新后重试。')
+  )
+}
+function key(node: HTMLElement) {
+  return JSON.stringify([
+    state.renderedTab,
+    node.dataset.task ??
+      (node.closest('.list') ? null : state.renderedTab === 'tasks' ? state.displayedTaskId : null),
+    node.dataset.id ?? node.className
+  ])
+}
+view.addEventListener('focusin', (event) => {
+  if (event.target instanceof HTMLElement) state.focus.set(state.renderedTab, key(event.target))
+})
+function remember() {
+  for (const panel of view.querySelectorAll('details')) {
+    if (panel.open) state.expanded.add(key(panel))
+    else state.expanded.delete(key(panel))
+  }
+  for (const node of view.querySelectorAll<HTMLElement>('.list, pre, .tree-files')) {
+    if (node.scrollTop) state.scroll.set(key(node), node.scrollTop)
+    else if (!node.closest('details:not([open])')) state.scroll.delete(key(node))
+  }
+  const active = document.activeElement
+  const focused = active instanceof HTMLElement && view.contains(active) ? key(active) : undefined
+  if (focused) state.focus.set(state.renderedTab, focused)
+  return state.renderedTab === tab ? focused : state.focus.get(tab)
+}
+// If reading begins during a poll, discard its unpinned result and request the visible task.
+function lockDisplayedTask() {
+  if (state.selectedTaskId || !state.displayedTaskId) return
+  state.selectedTaskId = state.displayedTaskId
+  if (busy) state.pendingTaskId = state.displayedTaskId
+}
+function followTimeline() {
+  const log = view.querySelector<HTMLElement>('.timeline')
+  if (!log) return
+  const label = view.querySelector<HTMLElement>('.follow-state')!
+  const reset = view.querySelector<HTMLButtonElement>('.follow button')!
+  const note = view.querySelector<HTMLElement>('.anchor-note')!
+  const events = [...log.querySelectorAll<HTMLElement>('.event')]
+  let programmatic: number | undefined
+  function update() {
+    label.textContent = state.following ? '✓ 跟随最新' : '已暂停跟随'
+    reset.hidden = state.following
+  }
+  function position(top: number) {
+    log!.scrollTop = top
+    programmatic = log!.scrollTop
+  }
+  function bottom() {
+    state.following = true
+    state.anchor = undefined
+    note.textContent = ''
+    position(log!.scrollHeight)
+    update()
+  }
+  reset.onclick = () => {
+    bottom()
+    log.focus({ preventScroll: true })
+  }
+  log.onscroll = () => {
+    if (!view.contains(log) || log.scrollTop === programmatic) return
+    programmatic = undefined
+    state.following = log.scrollHeight - log.clientHeight - log.scrollTop <= 16
+    if (state.following) {
+      state.anchor = undefined
+      note.textContent = ''
+    } else {
+      lockDisplayedTask()
+      const first = events.findLast((e) => e.offsetTop <= log.scrollTop) ?? events[0]
+      if (first) state.anchor = { seq: first.dataset.seq!, offset: log.scrollTop - first.offsetTop }
+    }
+    update()
+  }
+  update()
+  requestAnimationFrame(() => {
+    if (!view.contains(log)) return
+    if (state.following) bottom()
+    else if (state.anchor) {
+      const anchor = events.find((e) => e.dataset.seq === state.anchor?.seq)
+      if (!anchor) note.textContent = '较早活动已移出当前快照'
+      position(anchor ? anchor.offsetTop + state.anchor.offset : 0)
+    }
   })
+}
+function selectTask(id: string) {
+  state.selectedTaskId = id
+  if (busy) state.pendingTaskId = id
+  else void refresh()
 }
 function render() {
   for (const node of tabs) node.setAttribute('aria-pressed', String(node.dataset.tab === tab))
   if (!data) return
-  const expanded = new Set(
-    [...view.querySelectorAll<HTMLDetailsElement>('details[open]')]
-      .filter((n) => !n.dataset.task || n.dataset.task === data?.detail?.task_id)
-      .map((n) => n.dataset.id)
-  )
-  const scroll = view.querySelector('.list')?.scrollTop ?? 0
-  const timeline = view.querySelector('.timeline')
-  const follow =
-    !timeline || timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 12
-  const focus =
-    document.activeElement instanceof HTMLElement ? document.activeElement.dataset.id : undefined
+  const focus = remember()
   const next =
     tab === 'tasks'
-      ? tasks(
-          data,
-          (id) => {
-            if (busy) return
-            selected = id
-            void refresh()
-          },
-          cancel,
-          removeTree
-        )
+      ? tasks(data, selectTask, cancel, removeTree)
       : tab === 'harnesses'
         ? harnesses(
             data,
             () => void refresh('scan'),
-            (harness_order) => void refresh(undefined, { harness_order })
+            (harness_order) => void refresh(undefined, { harness_order }),
+            state.all,
+            () => {
+              if (busy || stopped) return
+              void refresh(undefined, {}, false, !state.all)
+            }
           )
         : sessions(data, reset)
+  state.renderedTab = tab
+  if (tab === 'tasks' && state.displayedTaskId !== data.detail?.task_id) {
+    state.displayedTaskId = data.detail?.task_id
+    state.following = true
+    state.anchor = undefined
+  }
   view.replaceChildren(next)
-  for (const panel of view.querySelectorAll('details')) panel.open = expanded.has(panel.dataset.id!)
-  const list = view.querySelector('.list')
-  if (list) list.scrollTop = scroll
-  const log = view.querySelector('.timeline')
-  if (log) log.scrollTop = follow ? log.scrollHeight : (timeline?.scrollTop ?? 0)
-  if (focus)
-    for (const button of view.querySelectorAll<HTMLButtonElement>('button[data-id]')) {
-      if (button.dataset.id === focus) button.focus({ preventScroll: true })
+  for (const panel of view.querySelectorAll('details')) {
+    panel.open = state.expanded.has(key(panel))
+    const summary = panel.querySelector('summary')
+    if (summary) summary.dataset.id = panel.dataset.id + '-summary'
+  }
+  for (const node of view.querySelectorAll<HTMLElement>('.list, pre, .tree-files')) {
+    const savedTop = state.scroll.get(key(node)) ?? 0
+    node.scrollTop = savedTop
+    node.onscroll = () => {
+      if (view.contains(node) && state.renderedTab === 'tasks' && node.scrollTop !== savedTop)
+        lockDisplayedTask()
     }
+  }
+  if (focus)
+    for (const node of view.querySelectorAll<HTMLElement>('button, summary, .timeline')) {
+      if (key(node) === focus) node.focus({ preventScroll: true })
+    }
+  followTimeline()
 }
-function accept(value: unknown) {
+function accept(value: unknown, all = state.all) {
   const result = value as Snapshot | undefined
   if (
     !result ||
@@ -230,6 +408,8 @@ function accept(value: unknown) {
   )
     throw new Error('未收到有效的结构化快照。')
   failures = 0
+  state.all = all
+  if (operationState === 'stale') outcome('success', '操作已完成，状态已刷新。')
   data = result
   lastUpdate = new Date().toLocaleTimeString()
   render()
@@ -248,48 +428,91 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 async function refresh(
   action?: 'scan' | 'harness_sessions' | 'harness_cancel' | 'harness_worktrees',
-  args: Record<string, unknown> = {}
+  args: Record<string, unknown> = {},
+  automatic = false,
+  requestAll = state.all
 ) {
   if (!connected || stopped || busy) return
   const current = revision
+  if (!automatic) message()
+  let completed = false
   busy = true
-  message()
   schedule()
   try {
-    if (action && action !== 'scan') await call(action, args)
+    if (action && action !== 'scan') {
+      await call(action, args)
+      completed = true
+    }
     if (stopped || current !== revision) return
+    if (completed) outcome('success', '操作已完成。')
+    const requestedId = state.selectedTaskId
+    state.pendingTaskId = undefined
     const snapshot = await call('harness_app_snapshot', {
       ...(!action ? args : {}),
-      ...(selected ? { task_id: selected } : {}),
+      ...(requestAll ? { include_all_harnesses: true } : {}),
+      ...(requestedId ? { task_id: requestedId } : {}),
       ...(action === 'scan' ? { refresh_harnesses: true } : {})
-    }).catch((error) => {
-      const reason = String(error)
-      if (
-        !/timed out|timeout|超时|sqlite|EACCES|EPERM|EIO/i.test(reason) &&
-        /未授权|已禁用|白名单|(?:tool|harness_app_snapshot).*disabled|not allowed|unauthorized|forbidden|allowlist/i.test(
-          reason
-        )
-      )
-        throw new Error(
-          '当前宿主未授权 harness_app_snapshot，请将该工具加入 MCP 白名单并重载服务。'
-        )
-      throw error
     })
-    if (!stopped && current === revision) accept(snapshot)
+      .catch((error) => {
+        const reason = error instanceof Error ? error.message : String(error)
+        if (
+          requestAll &&
+          /\b(?:unsupported|unknown|unexpected|unrecognized|invalid)\s+(?:parameter|property|argument|field)\b[^\n]*\binclude_all_harnesses\b|\binclude_all_harnesses\b[^\n]*\b(?:unsupported|not supported|unknown|unexpected|unrecognized|invalid)\b/i.test(
+            reason
+          )
+        )
+          throw new Error('后台不支持显示全部入口，请重载 MCP 服务。')
+        if (
+          /timed out|timeout|超时|sqlite|EACCES|EPERM|EIO|连接|connect|offline|io\.modelcontextprotocol|MCP Apps|未声明|能力|不支持|does not support|unsupported|serverTools|capabilit|network|ECONN|ETIMEDOUT|storage|database|disk|存储|数据库|磁盘/i.test(
+            reason
+          )
+        )
+          throw error
+        if (
+          /授权|权限|已禁用|白名单|denied|disabled|not allowed|not authori[sz]ed|unauthori[sz]ed|forbidden|allowlist|whitelist|permission|authentication/i.test(
+            reason
+          )
+        )
+          throw new Error(
+            '当前宿主未授权 harness_app_snapshot，请将该工具加入 MCP 白名单并重载服务。'
+          )
+        if (
+          requestAll &&
+          /(?:^|(?:-32602|:)\s*)invalid params[.!]?\s*$|\binvalid (?:tool )?arguments\b|\bunknown (?:property|parameter|argument|field)\b|\bunrecognized key\b|additionalProperties|参数(?:无效|非法|未知|不合法)|(?:无效|未知|非法)(?:的)?参数/i.test(
+            reason
+          )
+        )
+          throw new Error('后台不支持显示全部入口，请重载 MCP 服务。')
+        throw error
+      })
+      .finally(() => {
+        if (current === revision && state.pendingTaskId === requestedId)
+          state.pendingTaskId = undefined
+      })
+    if (!stopped && current === revision) {
+      if (automatic && window.getSelection?.()?.toString()) return
+      accept(snapshot, requestAll)
+    }
   } catch (error) {
     if (current === revision && !stopped) {
-      failures++
-      fail(error)
+      if (!completed && action && action !== 'scan') {
+        outcome('failed', '操作调用失败：' + String(error))
+      } else {
+        failures++
+        if (completed) outcome('stale', '操作已完成，但状态刷新失败，请点击刷新重试。')
+        fail(error)
+      }
     }
   } finally {
     busy = false
-    schedule()
+    resumePending()
   }
 }
 function initial(value: unknown) {
   const args = value as { tab?: MonitorTab; task_id?: string } | undefined
+  state.all = false
   tab = args?.tab === 'sessions' || args?.tab === 'harnesses' ? args.tab : 'tasks'
-  selected = typeof args?.task_id === 'string' ? args.task_id : undefined
+  state.selectedTaskId = typeof args?.task_id === 'string' ? args.task_id : undefined
 }
 
 for (const node of tabs)
@@ -299,8 +522,19 @@ for (const node of tabs)
   }
 auto.onchange = schedule
 refreshButton.onclick = () => void refresh()
-document.querySelector<HTMLButtonElement>('#back')!.onclick = () => dialog.close()
+back.onclick = () => {
+  dismiss()
+  resumePending()
+}
 dialog.onclose = () => {
+  if (closing) {
+    closing = false
+    schedule()
+    return
+  }
+  if (dialog.open) return
+  if (confirmation) dismiss()
+  if (state.pendingTaskId) return resumePending()
   if (!document.hidden && auto.checked && connected && !stopped && !busy && !dialog.open)
     void refresh()
   else schedule()
@@ -311,14 +545,19 @@ document.addEventListener('visibilitychange', () => {
 })
 
 app.ontoolinput = ({ arguments: args }) => {
-  revision++
+  invalidate()
   stopped = false
   initial(args)
+  remember()
+  data = undefined
+  view.replaceChildren()
   render()
+  schedule()
 }
 app.ontoolresult = (result) => {
-  revision++
+  invalidate()
   if (result.isError) {
+    schedule()
     message('看板加载失败，请刷新。')
     return
   }
@@ -332,14 +571,14 @@ app.ontoolresult = (result) => {
 }
 app.ontoolcancelled = () => {
   stopped = true
-  revision++
+  invalidate()
   schedule()
   message('宿主已取消本次调用。')
 }
 app.onhostcontextchanged = theme
 app.onteardown = async () => {
   stopped = true
-  revision++
+  invalidate()
   clearTimeout(timer)
   return {}
 }

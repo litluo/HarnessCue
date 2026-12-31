@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from 'node:fs'
 import type { CodexPool } from './codex-pool.ts'
 import { harnessAdapter } from '../adapters/registry.ts'
 import { DomainError } from '../adapters/utils.ts'
@@ -127,7 +128,25 @@ async function invokeTurn(
   )
     throw new DomainError(harness + ' 当前入口不支持显式 fast 参数。')
   const launch = adapter.resolveLaunch?.(path)
-  const options = { launch, fast, model, effort, ephemeral, catalog, appServer: Boolean(pool) }
+  const readOnlyDirs = task.read_only_dirs
+  const prompt = readOnlyDirs?.length
+    ? '以下为外部只读参考目录，仅供查阅，严禁修改、创建或删除其中任何文件：\n' +
+      readOnlyDirs
+        .map((dir) => '- ' + dir.replaceAll('\n', '\\n').replaceAll('\r', '\\r'))
+        .join('\n') +
+      '\n\n' +
+      input.prompt
+    : input.prompt
+  const options = {
+    readOnlyDirs,
+    launch,
+    fast,
+    model,
+    effort,
+    ephemeral,
+    catalog,
+    appServer: Boolean(pool)
+  }
   const build =
     mode === 'write'
       ? adapter.buildWriteCall
@@ -152,6 +171,7 @@ async function invokeTurn(
     )
   }
   const protectedRoots = [
+    ...(readOnlyDirs ?? []),
     ...(task.worktree ? [task.worktree.repo_root, task.worktree.worktree_path] : [workspace]),
     ...(adapter.protectedTempRoots?.() ?? [])
   ]
@@ -183,12 +203,29 @@ async function invokeTurn(
   try {
     // Do not build provisional flags from a stale default before native config resolution.
     const call: PreparedCall =
-      (await adapter.prepareCall?.({ ...options, mode, workspace, tempDir, probe })) ??
-      build(options)
+      (await adapter.prepareCall?.({
+        ...options,
+        mode,
+        workspace,
+        tempDir,
+        probe,
+        childEnv: preparedEnv
+      })) ?? build(options)
     const cwd = call.scratch ? tempDir : workspace
     if (!cwd) throw new DomainError('缺少隔离调用目录。')
     const childEnv = { ...preparedEnv, ...call.env }
-    if (mode !== 'write') adapter.preflightRead?.(workspace, cwd, childEnv)
+    const preflight = () => {
+      if (mode !== 'write') adapter.preflightRead?.(workspace, cwd, childEnv)
+      for (const dir of readOnlyDirs ?? []) {
+        if (
+          !statSync(dir, { throwIfNoEntry: false })?.isDirectory() ||
+          realpathSync.native(dir) !== dir
+        )
+          throw new DomainError('read_only_dirs 目录身份已变化，已阻止调用。')
+        adapter.preflightRead?.(dir, cwd, childEnv)
+      }
+    }
+    preflight()
     const identity =
       call.sessionIdentity ??
       ((key || effort) && adapter.resolveSessionIdentity
@@ -205,10 +242,18 @@ async function invokeTurn(
         catalog,
         identity.model !== catalog.configuredModel ? (identity.model ?? model) : model
       ).defaultLevel
-    const binding = { mode, fast, requestedModel: model, requestedEffort: effort, ...identity }
+    const binding = {
+      ...(readOnlyDirs ? { readOnlyDirs } : {}),
+      mode,
+      fast,
+      requestedModel: model,
+      requestedEffort: effort,
+      ...identity
+    }
     const previous = first ? turn.lease?.previous : undefined
     const sameRequest =
       previous &&
+      JSON.stringify(previous.readOnlyDirs ?? []) === JSON.stringify(readOnlyDirs ?? []) &&
       previous.mode === mode &&
       previous.fast === fast &&
       previous.requestedModel === model &&
@@ -218,7 +263,9 @@ async function invokeTurn(
       if (!policy) throw new DomainError('Codex 离线隔离预检未完成，拒绝启动 app-server。')
       const result = await slot
         .run(cwd, childEnv, policy, {
-          prompt: input.prompt,
+          prompt,
+          excludeTmpdirEnvVar: policy.excludeTmpdirEnvVar,
+          excludeSlashTmp: policy.excludeSlashTmp,
           ...identity,
           signal,
           emit,
@@ -234,6 +281,7 @@ async function invokeTurn(
           version: turn.lease?.version,
           async beforeTurn() {
             await policy.verify()
+            preflight()
             signal.throwIfAborted()
             if (turn.leaseValid && !turn.leaseValid())
               throw new DomainError('会话已重置，已阻止提交本轮请求。')
@@ -277,12 +325,12 @@ async function invokeTurn(
     const flags = resume
       ? (call.resumeFlags?.(resume) ?? build({ ...options, resumeSessionId: resume }).flags)
       : call.flags
-    if (mode !== 'write') adapter.preflightRead?.(workspace, cwd, childEnv)
+    preflight()
     if (mode === 'write') turn.beforeWrite?.()
     const result = await invoke(
       path,
       [...(launch?.prefixFlags ?? []), ...flags],
-      input.prompt,
+      prompt,
       cwd,
       signal,
       childEnv,

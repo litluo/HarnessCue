@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join, resolve, win32 } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { harnessNames, modelArguments, type ReasoningOptions } from '../contracts/agents.ts'
-import { DomainError } from './utils.ts'
+import { DomainError, guardWritableRoot, guardWritableTemp } from './utils.ts'
 import { isEffortId, isModelId, jsonFile, readModelFile, record } from '../harnesses/models.ts'
 import { toolFailed } from './network.ts'
 import { codexProxyEnv } from './codex-proxy.ts'
@@ -287,6 +287,10 @@ export const codex: HarnessAdapter = {
       throw rejectedConfig()
     })
     const home = resolve(cwd, userConfig())
+    for (const root of options.readOnlyDirs ?? []) {
+      if (tempDir) requireOutside(root, tempDir, '临时调用目录')
+      requireOutside(root, home, 'CODEX_HOME')
+    }
     if (tempDir) requireOutside(checkout, tempDir, '临时调用目录')
     if (readOnly) requireOutside(checkout, home, 'CODEX_HOME')
     async function isolatedLog(name: string) {
@@ -366,10 +370,37 @@ export const codex: HarnessAdapter = {
         user: base.find((layer) => layer.kind === 'user')!.config
       }
     }
+    const writeRefs = mode === 'write' ? options.readOnlyDirs : undefined
+    function checkSandbox(config: Record<string, unknown>) {
+      const policy = config.sandbox_workspace_write
+      if (!writeRefs?.length || policy === undefined) return {}
+      const invalid = () =>
+        new DomainError('无法核验 Codex sandbox_workspace_write.writable_roots，已阻止调用。')
+      if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw invalid()
+      const sandbox = record(policy)
+      const roots = sandbox.writable_roots
+      if (roots !== undefined) {
+        if (!Array.isArray(roots)) throw invalid()
+        for (const path of roots) guardWritableRoot(writeRefs, path)
+      }
+      return sandbox
+    }
+    function guardWritableLayers(layers: ConfigLayer[]) {
+      if (writeRefs?.length)
+        for (const { config } of layers) for (const row of variants(config)) checkSandbox(row)
+    }
     function guardLayers(layers: ConfigLayer[], profile: string | undefined) {
+      guardWritableLayers(layers)
       checkOfflineRouting(layers, profile)
       for (const layer of layers)
         if (layer.kind === 'managed') requireDisabledManagedMcp(layer.config)
+      for (const root of options.readOnlyDirs ?? []) {
+        requireOutside(root, home, 'CODEX_HOME')
+        requireOutside(root, join(home, 'log'), 'log_dir')
+        checkStoragePaths(root, layers)
+        checkStoragePath(root, process.env.CODEX_SQLITE_HOME, 'CODEX_SQLITE_HOME', [home, cwd!])
+        if (!options.ephemeral) checkSessionPaths(root, home)
+      }
       if (readOnly) {
         requireOutside(checkout, home, 'CODEX_HOME')
         requireOutside(checkout, join(home, 'log'), 'log_dir')
@@ -379,7 +410,9 @@ export const codex: HarnessAdapter = {
       }
     }
     function guardCachedPolicies(cached: ConfigLayer[]) {
+      guardWritableLayers(cached)
       checkStoragePaths(checkout, cached)
+      for (const dir of options.readOnlyDirs ?? []) checkStoragePaths(dir, cached)
       checkOfflineRouting(cached, undefined)
       for (const { kind, config } of cached) {
         if (kind === 'managed') requireDisabledManagedMcp(config)
@@ -488,6 +521,20 @@ export const codex: HarnessAdapter = {
       ...execLog,
       ...call.flags.slice(afterMcpBase)
     ]
+    // config/read reports session flags and the merged sandbox. Also validate direct CLI overrides.
+    const effectiveSandbox = checkSandbox(merged ?? {})
+    if (writeRefs?.length) {
+      for (let i = 0; i < flags.length; i++) {
+        if (flags[i] === '-c' && flags[i + 1]?.startsWith('sandbox_workspace_write')) {
+          try {
+            checkSandbox(parseToml(flags[i + 1]))
+          } catch (error) {
+            throw error instanceof DomainError ? error : rejectedConfig()
+          }
+        }
+      }
+      guardWritableTemp(writeRefs, options.childEnv ?? process.env, effectiveSandbox)
+    }
     const resumeFlags = options.ephemeral
       ? undefined
       : (sessionId: string) => resumedFlags(flags, sessionId)
@@ -534,6 +581,12 @@ export const codex: HarnessAdapter = {
             fingerprint: createHash('sha256')
               .update(JSON.stringify([policySources, [...files].sort(), merged, options.fast]))
               .digest('hex'),
+            ...(writeRefs?.length
+              ? {
+                  excludeTmpdirEnvVar: effectiveSandbox.exclude_tmpdir_env_var === true,
+                  excludeSlashTmp: effectiveSandbox.exclude_slash_tmp === true
+                }
+              : {}),
             verify: recheck
           }
         : undefined

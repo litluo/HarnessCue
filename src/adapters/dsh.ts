@@ -5,7 +5,7 @@ import { join, resolve, win32, dirname } from 'node:path'
 import { parseEnv } from 'node:util'
 import { stringify } from 'yaml'
 import { dshOfficialProvider, harnessNames, type ReasoningOptions } from '../contracts/agents.ts'
-import { DomainError, containsPath, diskPath } from './utils.ts'
+import { DomainError, containsPath, diskPath, guardWritableTemp } from './utils.ts'
 import { readModelFile, record } from '../harnesses/models.ts'
 import {
   checkedResumeId,
@@ -465,7 +465,18 @@ export function createDshStreamParser(
 
 type Preparation = Parameters<NonNullable<HarnessAdapter['prepareCall']>>[0]
 export async function prepareDsh(
-  { tempDir, model, effort, mode, ephemeral, workspace, resumeSessionId, launch }: Preparation,
+  {
+    tempDir,
+    model,
+    effort,
+    mode,
+    ephemeral,
+    workspace,
+    resumeSessionId,
+    launch,
+    childEnv = process.env,
+    readOnlyDirs
+  }: Preparation,
   variant?: {
     root: string
     profile: string
@@ -475,6 +486,7 @@ export async function prepareDsh(
     initialize: (home: string) => Promise<void>
   }
 ): Promise<PreparedCall> {
+  if (mode === 'write' && readOnlyDirs?.length) guardWritableTemp(readOnlyDirs, childEnv)
   if (!tempDir) throw new DomainError('缺少 DeepSeek Harness 的隔离配置目录。')
   // Direct adapter calls may supply a directory without going through Runner.scratch().
   if (!variant && containsPath(dataPath(tokenworksHome()), dataPath(tempDir)))
@@ -493,6 +505,17 @@ export async function prepareDsh(
   const attachmentHome = ephemeral ? isolatedHome : realRoot
   const sessions = persistentPath(checkout, join(storageRoot, 'sessions'), '会话目录')
   const storages = persistentPath(checkout, join(storageRoot, 'storages'), '存储目录')
+  for (const ref of readOnlyDirs ?? []) {
+    for (const path of [
+      realRoot,
+      tempDir,
+      sessions,
+      storages,
+      join(attachmentHome, 'attachments', 'v1')
+    ])
+      persistentPath(ref, path, variant ? 'TOKENWORKS_HOME' : 'DSH_HOME')
+    await checkCheckoutEnv(ref)
+  }
   const env: NodeJS.ProcessEnv = { DSH_HOME: isolatedHome }
   if (checkout) {
     const attachments = join(attachmentHome, 'attachments')

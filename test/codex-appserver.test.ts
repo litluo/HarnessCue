@@ -12,7 +12,7 @@ import { CodexPool } from '../src/runner/codex-pool.ts'
 import { Runner } from '../src/runner/index.ts'
 import { executeTool } from '../src/mcp/tools.ts'
 import { setup } from './helpers.ts'
-import { env, fixture, remove } from './worktree-fixture.ts'
+import { env, fixture, remove, isolatedRef } from './worktree-fixture.ts'
 import { deadProcess } from '../src/storage/owner.ts'
 
 type Row = {
@@ -908,6 +908,43 @@ test('split sandbox deltas across interleaved items only warn when their command
       if (prompt === 'sandbox-clean') assert.doesNotMatch(task.warning ?? '', /沙箱初始化失败/)
       else assert.match(task.warning!, /沙箱初始化失败/)
     }
+  } finally {
+    await r.close()
+  }
+})
+
+test('reference directories reach Codex only in prompt, never sandbox write roots', async (t) => {
+  const { root, cwd } = setup(t)
+  const { events, servers } = configure(t, root)
+  const dir = isolatedRef(t, root)
+  const r = new Runner()
+  try {
+    for (const mode of ['read', 'write'] as const) {
+      const task = await r.start({ ...base, cwd, mode, read_only_dirs: [dir] }).done
+      assert.equal(task.status, 'succeeded', task.error)
+      assert.equal(task.prompt, base.prompt)
+      const params = events()
+        .filter((e) => e.event === 'turn/start')
+        .at(-1)!.params
+      assert.ok(params.input[0].text.includes(dir))
+      assert.deepEqual(params.sandboxPolicy.writableRoots, mode === 'write' ? [cwd] : undefined)
+      assert.ok(!servers().at(-1)!.flags.includes('--add-dir'))
+    }
+  } finally {
+    await r.close()
+  }
+})
+
+test('Codex refuses merged writable roots from config/read before turn submission', async (t) => {
+  const { root, cwd } = setup(t)
+  const { events } = configure(t, root)
+  const ref = isolatedRef(t, root)
+  writeFileSync(join(root, 'thread.json'), JSON.stringify({ sandbox: { writable_roots: [ref] } }))
+  const r = new Runner()
+  try {
+    const task = await r.start({ ...base, cwd, mode: 'write', read_only_dirs: [ref] }).done
+    assert.match(task.error!, /writable_roots/)
+    assert.ok(!events().some((row) => row.event === 'turn/start'))
   } finally {
     await r.close()
   }

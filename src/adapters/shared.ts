@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { posix, win32 } from 'node:path'
 import { harnessSourceLabels, type HarnessEntrySource } from '../contracts/agents.ts'
 import { DomainError } from './utils.ts'
-import { gitEnvironment, isNativeSessionId } from './utils.ts'
+import { absoluteEntry, gitEnvironment, isNativeSessionId } from './utils.ts'
 import { activityObject } from './activity.ts'
 import type { Catalog, DiscoveryEnvironment, InvocationResult } from './types.ts'
 
@@ -21,10 +21,7 @@ export function agentEnvironment(source = process.env) {
       delete env[key]
   return env
 }
-export function absoluteEntry(path: string, platform: NodeJS.Platform) {
-  const api = pathApi(platform)
-  return api.isAbsolute(path) && (platform !== 'win32' || api.parse(path).root.length > 1)
-}
+export { absoluteEntry }
 export function cliPaths(
   binaryName: string,
   { env, platform, home }: DiscoveryEnvironment,
@@ -88,6 +85,8 @@ export function executableCommand(
   const script =
     platform === 'win32' && ['.cmd', '.bat'].includes(win32.extname(path).toLowerCase())
   if (!script) return { command: path, args: flags, script }
+  // Use forward slashes for Claude directory arguments in quoted Windows batch invocations.
+  flags = flags.map((flag, i) => (flags[i - 1] === '--add-dir' ? flag.replaceAll('\\', '/') : flag))
   if (
     /[%"!&|<>^]/.test(path) ||
     flags.some(
@@ -98,15 +97,14 @@ export function executableCommand(
     throw new DomainError(
       '此 Windows 启动脚本无法安全传递调用参数。请检查 .cmd/.bat 路径和参数中的特殊字符，优先指定可信 .exe。'
     )
+  const commandLine = '""' + path + '" ' + flags.map((f) => '"' + f + '"').join(' ') + '"'
+  if (commandLine.length > 8000)
+    throw new DomainError(
+      '参数或只读参考目录总长度超出 Windows 批处理限制，请减少目录数量或缩短路径。'
+    )
   return {
     command: win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
-    args: [
-      '/d',
-      '/v:off',
-      '/s',
-      '/c',
-      '""' + path + '" ' + flags.map((f) => '"' + f + '"').join(' ') + '"'
-    ],
+    args: ['/d', '/v:off', '/s', '/c', commandLine],
     script
   }
 }

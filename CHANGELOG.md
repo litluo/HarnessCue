@@ -2,6 +2,11 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.3（2026-12-31）
+
+- 委派工具（`harness_ask`、`harness_run`、`harness_start`）新增可选参数 `read_only_dirs`（最多 16 个外部只读参考目录），支持 `read` 与 `write` 模式（含 `worktree` 隔离）：Codex、DeepSeek Harness 与 USTC 词元工坊保持 OS 沙箱只读边界（绝不放开 `--add-dir` 写入权限，并校验已有 `writable_roots`、可写临时目录与 Git 公共目录不重叠）；Claude Code 支持 `read` 模式（`--add-dir` 配合 `--safe-mode` 只读工具与前置预检），并在 `write` 模式下显式拒绝以守住只读承诺。目录集合纳入会话复用一致性校验，任务详情脱敏展示。
+- 看板交互与视觉体验整体升级：确认弹窗绑定宿主上下文并区分写操作与快照刷新失败；统一轻量状态管理，支持排队切换任务、跨刷新与跨 Tab 保留展开/滚动/焦点状态；「近期活动与思考」改为显式自动跟随、暂停锚点定位与一键回到底部；「Harness 与模型」默认仅显示本机已扫描入口并提供展开全部已支持 Harness 按钮（含私有快照参数 `include_all_harnesses`）；收紧顶部两级状态条、紧凑任务列表与 720px 响应式断点，优化浅深色对比度与键盘无障碍。
+
 ## 0.2.2（2026-12-31）
 
 - [#2](https://github.com/litluo/HarnessCue/issues/2) 识别网络重连，独立限制连续中断时间。看板展示重连状态，支持为只读任务配置有界重试。

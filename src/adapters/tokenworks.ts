@@ -305,6 +305,7 @@ export const tokenworks: HarnessAdapter = {
   buildWorkspaceReadCall: (o) => buildCall('read', o.ephemeral, o.resumeSessionId, undefined, 'tw'),
   buildWriteCall: (o) => buildCall('write', o.ephemeral, o.resumeSessionId, undefined, 'tw'),
   async prepareCall(input) {
+    for (const ref of input.readOnlyDirs ?? []) home(ref)
     const data = home(input.mode === 'write' ? undefined : diskPath(input.workspace))
     if (input.tempDir) {
       const temp = diskPath(input.tempDir)

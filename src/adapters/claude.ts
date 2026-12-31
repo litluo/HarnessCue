@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { containsPath, diskPath } from './utils.ts'
-import { harnessNames, modelArguments } from '../contracts/agents.ts'
+import { claudeWriteRefsError, harnessNames, modelArguments } from '../contracts/agents.ts'
 import { DomainError } from './utils.ts'
 import { record } from '../harnesses/models.ts'
 import {
@@ -152,7 +152,7 @@ export const claude: HarnessAdapter = {
     supportsSessionResume: true,
     sandboxLevel: 'tool-permission',
     sessionNote:
-      '支持无痕会话。工作区只读调用仅允许 Read、Glob 和 Grep，自主开发使用 CLI 的工具授权。'
+      '支持无痕会话。工作区只读调用仅允许 Read、Glob 和 Grep，只读参考目录仅支持 read 模式。'
   },
   preflightRead: checkClaudeSessionPaths,
   discoverPaths(env) {
@@ -221,7 +221,7 @@ export const claude: HarnessAdapter = {
       ]
     }
   },
-  buildWorkspaceReadCall({ model, effort, ephemeral, resumeSessionId }) {
+  buildWorkspaceReadCall({ readOnlyDirs, model, effort, ephemeral, resumeSessionId }) {
     return {
       scratch: false,
       flags: [
@@ -230,13 +230,15 @@ export const claude: HarnessAdapter = {
         'Read,Glob,Grep',
         '--permission-mode',
         'plan',
+        ...(readOnlyDirs ?? []).flatMap((dir) => ['--add-dir', dir]),
         ...streamFlags,
         ...args(model, effort),
         ...resumeFlags(resumeSessionId, ephemeral)
       ]
     }
   },
-  buildWriteCall({ model, effort, ephemeral, resumeSessionId }) {
+  buildWriteCall({ readOnlyDirs, model, effort, ephemeral, resumeSessionId }) {
+    if (readOnlyDirs !== undefined) throw new DomainError(claudeWriteRefsError)
     return {
       flags: [
         '--print',
@@ -244,6 +246,7 @@ export const claude: HarnessAdapter = {
         '--strict-mcp-config',
         '--permission-mode',
         'acceptEdits',
+
         ...streamFlags,
         ...args(model, effort),
         ...resumeFlags(resumeSessionId, ephemeral)

@@ -9,6 +9,7 @@ export type Mode = 'text' | 'read' | 'write'
 export type TaskState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface Request {
+  read_only_dirs?: string[]
   harness: HarnessId
   prompt: string
   cwd?: string
@@ -58,6 +59,7 @@ export type Start = Request & { allow_fallback?: boolean; isolation?: Isolation 
     | { mode?: 'read' | 'text' }
   )
 export interface Task {
+  read_only_dirs?: string[]
   network_issue?: { degraded: boolean; retries: number; since: number; last_message?: string }
   prompt?: string
   task_id: string
@@ -91,6 +93,7 @@ export interface Task {
 }
 export type SessionFilter = { session_key?: string; harness?: HarnessId; cwd?: string }
 export type Session = Required<SessionFilter> & {
+  readOnlyDirs?: string[]
   nativeSessionId: string
   transport?: 'app-server'
   mode: Mode
@@ -131,6 +134,7 @@ export interface Snapshot {
   detail?: Task
   harnesses: MonitorHarness[]
   sessions: MonitorSession[]
+  sessionsTruncated?: boolean
   truncated: boolean
 }
 export type ThreadQuery = { harness: 'codex'; cursor?: string } & (
@@ -182,6 +186,7 @@ export interface Inputs {
   harness_open_monitor: { tab?: MonitorTab; task_id?: string }
   harness_app_snapshot: {
     harness_order?: HarnessId[]
+    include_all_harnesses?: boolean
     refresh_harnesses?: boolean
     task_id?: string
     limit?: number

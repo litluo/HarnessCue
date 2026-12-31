@@ -20,6 +20,8 @@ import {
 import type { ExecutionObservers } from './types.ts'
 
 export type AppTurn = ExecutionObservers & {
+  excludeTmpdirEnvVar?: boolean
+  excludeSlashTmp?: boolean
   fast?: boolean
   prompt: string
   model: string | null
@@ -304,7 +306,13 @@ export class CodexServer {
         const { prompt, model, effort } = op.input
         const sandboxPolicy =
           this.mode === 'write'
-            ? { type: 'workspaceWrite', writableRoots: [this.cwd], networkAccess: false }
+            ? {
+                type: 'workspaceWrite',
+                writableRoots: [this.cwd],
+                networkAccess: false,
+                excludeTmpdirEnvVar: op.input.excludeTmpdirEnvVar,
+                excludeSlashTmp: op.input.excludeSlashTmp
+              }
             : { type: 'readOnly', networkAccess: false }
         this.request(op, 'turn/start', {
           threadId: op.thread,

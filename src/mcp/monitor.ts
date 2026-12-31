@@ -95,6 +95,7 @@ function taskView(task: Task, detail = false) {
   const view = displayTask(task)
   if (!detail) {
     if (view.worktree) view.worktree = compactWorktree(view.worktree)
+    delete view.read_only_dirs
     delete view.prompt
     delete view.reply
     delete view.activity
@@ -105,7 +106,12 @@ function taskView(task: Task, detail = false) {
   // Preserve recent steps even when a large reply needs shortening.
   while (cost(view) > 132 * 1024) {
     view.truncated = true
-    if (view.prompt && view.prompt.length > 1024)
+    if (view.read_only_dirs?.length && cost(view.read_only_dirs) > 32 * 1024)
+      view.read_only_dirs =
+        view.read_only_dirs.length > 1
+          ? view.read_only_dirs.slice(0, -1)
+          : [clip(view.read_only_dirs[0], 1024) + '…']
+    else if (view.prompt && view.prompt.length > 1024)
       view.prompt = clip(view.prompt, Math.floor(view.prompt.length / 2))
     else if (view.reply && view.reply.length > 4096)
       view.reply = clip(view.reply, Math.floor(view.reply.length / 2))
@@ -118,6 +124,7 @@ function taskView(task: Task, detail = false) {
       view.error = view.error && clip(view.error, 1024)
       view.warning = view.warning && clip(view.warning, -1024)
       view.reply = view.reply && clip(view.reply, 1024)
+      if (cost(view) > 132 * 1024) delete view.read_only_dirs
       break
     }
   }
@@ -130,7 +137,11 @@ export async function snapshot(
   signal: AbortSignal
 ): Promise<Snapshot> {
   const policy = persistSessions()
-  const inventory = await r.list({ refresh: args.refresh_harnesses }, signal)
+  const inventory = await r.list(
+    { refresh: args.refresh_harnesses },
+    signal,
+    args.include_all_harnesses
+  )
   signal.throwIfAborted()
   const recent = await r.waitForTasks({ limit: args.limit ?? 30 }, signal)
   const id = args.task_id ?? recent[0]?.task_id
@@ -156,11 +167,13 @@ export async function snapshot(
     }
     tasks.push(task)
   }
+  let sessionsTruncated = false
   budget = 64 * 1024
   for (const row of r.db.sessions({}, 101)) {
     const item = displaySession(row)
     budget -= cost(item)
     if (budget < 0 || sessions.length === 100) {
+      sessionsTruncated = true
       truncated = true
       break
     }
@@ -176,6 +189,7 @@ export async function snapshot(
     detail,
     harnesses,
     sessions,
+    sessionsTruncated,
     worktrees: trees.worktrees,
     truncated: truncated || Boolean(trees.truncated)
   }

@@ -1,3 +1,5 @@
+export const claudeWriteRefsError =
+  'Claude Code 写入模式缺少操作系统级目录写沙箱，无法保证 read_only_dirs 外部参考目录只读。请改用 read 模式，或改用 Codex、DeepSeek Harness 或 USTC 词元工坊。'
 export const harnessNames = {
   codex: 'Codex',
   claude: 'Claude Code',

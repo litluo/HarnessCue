@@ -12,7 +12,35 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
   class Element {
     children: Element[] = []
     style = { setProperty() {} }
-    classList = { add() {} }
+    className = ''
+    classList = {
+      add: (name: string) => {
+        this.className += ' ' + name
+      }
+    }
+    parent?: Element
+    scrollTop = 0
+    scrollHeight = 600
+    clientHeight = 120
+    offsetTop = 0
+    onscroll = () => {}
+    onfocusin?: (event: { target: Element }) => void
+    focus() {
+      document.activeElement = this
+      if (elements.main?.contains(this)) elements.main.onfocusin?.({ target: this })
+    }
+    contains(node: Element): boolean {
+      return node === this || this.children.some((c) => c.contains(node))
+    }
+    closest(key: string): Element | undefined {
+      if (key === 'details:not([open])' ? this.tag === 'details' && !this.open : this.is(key))
+        return this
+      return this.parent?.closest(key)
+    }
+    is(key: string) {
+      if (key.startsWith('.')) return this.className.split(' ').includes(key.slice(1))
+      return key === this.tag
+    }
     dataset: Record<string, string> = {}
     textContent = ''
     checked = false
@@ -26,13 +54,18 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
       return { height: 600 }
     }
     append(...nodes: Element[]) {
-      this.children.push(...nodes)
+      for (const node of nodes) {
+        node.parent = this
+        node.offsetTop = this.children.length * 30
+        this.children.push(node)
+      }
     }
     get childElementCount() {
       return this.children.length
     }
     replaceChildren(...nodes: Element[]) {
-      this.children = nodes
+      this.children = []
+      this.append(...nodes)
     }
     showModal() {
       this.open = true
@@ -41,8 +74,10 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
       this.open = false
       this.onclose()
     }
-    querySelector(key: string) {
-      return (elements[key] ??= new Element())
+    querySelector(key: string): Element | undefined {
+      if (Object.is(this, document) || this === elements.dialog)
+        return (elements[key] ??= new Element())
+      return this.querySelectorAll(key)[0]
     }
     tag = ''
     querySelectorAll(key: string): Element[] {
@@ -52,12 +87,20 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
             ? [child]
             : child.querySelectorAll(key)
         )
-      return key === 'nav button' ? tabs : []
+      if (key === 'nav button') return tabs
+      if (key === '.follow button')
+        return this.querySelectorAll('.follow').flatMap((e) => e.querySelectorAll('button'))
+      return this.children.flatMap((child) => [
+        ...(key.split(', ').some((k) => child.is(k)) ? [child] : []),
+        ...child.querySelectorAll(key)
+      ])
     }
     createElement(tag: string) {
       return Object.assign(new Element(), { tag })
     }
-    addEventListener() {}
+    addEventListener(type: string, listener: (event: { target: Element }) => void) {
+      if (type === 'focusin') this.onfocusin = listener
+    }
     get text(): string {
       return [this.textContent, ...this.children.map((c) => c.text)].join(' ')
     }
@@ -74,6 +117,7 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
     Object.assign(new Element(), { dataset: { tab } })
   )
   const document = Object.assign(new Element(), {
+    activeElement: undefined as Element | undefined,
     documentElement: new Element(),
     body: new Element()
   })
@@ -153,7 +197,7 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
     while (!elements.main.text.includes(label) && Date.now() < until) await delay(15)
     assert.ok(elements.main.text.includes(label), elements['#notice'].textContent)
   }
-  return { elements, tabs, send, wait }
+  return { elements, tabs, send, wait, document }
 }
 
 export async function monitorCleanup(runner: Runner, task_id: string, id: string, dirty = true) {
@@ -199,7 +243,8 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     return request('tools/call', params)
   })
   if (runner.readOnly) {
-    await wait('当前服务为只读模式')
+    await wait('Worktree · 已保留')
+    assert.match(elements['#status'].text, /只读/)
     assert.match(elements.main.text, /Worktree · 已保留/)
     assert.ok(elements.main.find('快速模式'))
     const standard = structuredClone(initial) as {
@@ -210,7 +255,7 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     await wait('标准模式（关闭快速）')
     assert.doesNotMatch(elements.main.text, /清理 Worktree/)
     tabs[1].onclick()
-    assert.match(elements.main.text, /当前服务为只读模式.*CLI 支持写入，服务已禁用/)
+    assert.match(elements.main.text, /CLI 支持写入，服务已禁用/)
     assert.equal(elements.main.matches('支持快速模式').length, 1)
     assert.match(elements.main.text, /USTC 词元工坊/)
     const move = async (direction: string, index = 0) => {
@@ -243,7 +288,7 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
     assert.ok(elements.main.text.indexOf('Claude Code') > elements.main.text.indexOf('Codex'))
     tabs[2].onclick()
     assert.match(elements.main.text, /原生会话落盘：始终无痕/)
-    assert.match(elements.main.text, /当前服务为只读模式.*会话绑定/)
+    assert.match(elements.main.text, /会话绑定/)
     assert.doesNotMatch(elements.main.text, /全部重置|重置会话/)
     assert.deepEqual(calls, Array(4).fill('harness_app_snapshot'))
     return
@@ -266,12 +311,13 @@ export async function monitorCleanup(runner: Runner, task_id: string, id: string
   await wait('已清理')
   assert.equal(elements.main.find('清理 Worktree'), undefined)
   assert.deepEqual(calls, ['harness_worktrees', 'harness_worktrees', 'harness_app_snapshot'])
-  assert.match(elements['#status'].text, /服务 .*完整.*已连接.*最近成功刷新.*连续失败 0/)
+  assert.match(elements['#status'].text, /已连接.*完整/)
+  assert.match(elements['#connection-details'].text, /服务 .*最近成功刷新.*连续失败 0/)
   denied = 'unauthorized'
   elements['#refresh'].onclick()
   await delay(100)
   assert.match(elements['#notice'].text, /未授权 harness_app_snapshot.*白名单/)
-  assert.match(elements['#status'].text, /连续失败 1/)
+  assert.match(elements['#connection-details'].text, /连续失败 1/)
   for (const reason of [
     '工具已禁用',
     '未授权',

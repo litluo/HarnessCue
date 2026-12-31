@@ -91,6 +91,25 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 
 目标 ID 为 `codex`、`claude`、`dsh`、`antigravity`、`copilot` 和可选的 `tokenworks`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
+### 外部只读参考目录
+
+`harness_ask`、`harness_run` 和 `harness_start` 可传入可选数组 `read_only_dirs`（1 至 16 个已存在的目录路径），用于在 `read` 或 `write` 任务中让子代理参考主工作目录之外的资料，兼容 `isolation: "worktree"`。`text` 模式以及不支持工作区读取的入口（Antigravity、Copilot）会拒绝该参数。
+
+```json
+{
+  "harness": "codex",
+  "mode": "write",
+  "cwd": "/path/to/app",
+  "read_only_dirs": ["/path/to/reference-spec"],
+  "prompt": "参照外部规范实现当前项目的接口校验，不修改外部规范目录。"
+}
+```
+
+- **权限与安全边界**：
+  - **Codex、DeepSeek Harness 与 USTC 词元工坊**同时支持 `read` 与 `write`（含 `worktree`）。HarnessCue 不会把 `read_only_dirs` 传给底层 `--add-dir` 或 `writableRoots`，保持 OS 沙箱仅允许写入主工作区；执行前还会核对 Codex 已有的 `sandbox_workspace_write.writable_roots`、生效临时目录以及 `worktree` 的主仓、工作树和 Git 公共目录均不与只读参考目录重叠。
+  - **Claude Code** 仅支持 `read` 模式（通过 `--add-dir` 配合 `--safe-mode` 与只读工具集，并将配置目录预检覆盖到全部参考目录）。由于写入模式缺少操作系统级目录写沙箱，Claude `write + read_only_dirs` 会被显式拒绝。
+- **提示词与会话复用**：HarnessCue 会在发给底层子代理的提示词前附加只读参考目录边界声明（不污染任务快照和看板中的「派发提示词」）。同一 `session_key` 增减或变更 `read_only_dirs` 时会自动开启新会话，避免沿用旧目录范围。
+
 ### Codex 快速模式
 
 先用 `harness_list` 查看 `capabilities.supportsFast`。仅当该值为 `true` 时，才可在 `harness_ask`、`harness_run` 或 `harness_start` 中传入 `fast`。目前仅 Codex 支持。例如向 `harness_ask` 传入以下参数。
@@ -225,11 +244,11 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 
 在支持 MCP Apps 的宿主调用 `harness_open_monitor`。支持对应扩展入口的 Antigravity 也可从辅助面板或全局入口打开。看板使用内嵌资源 `ui://harnesscue/monitor.html`，通过仅应用可见的 `harness_app_snapshot` 获取数据。
 
-- **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。近期活动上方的「派发提示词」默认折叠，刷新保留展开状态。SQLite 最多保存脱敏后的 16,384 个 Unicode 码点，超长时以省略号结尾。旧任务没有该字段时不显示。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
-- **Harness 与模型** 展开入口查看路径、版本、模型、思考强度和快速模式支持情况。使用卡片标题中的 ↑ / ↓ 调整本机入口顺序，点「恢复默认顺序」清除偏好。顺序保存在本机 SQLite，重启后保留，共享同一数据库的服务共用该偏好。只读服务也能调整排序，不影响 `harness_list` 的返回顺序。安装或升级 CLI 后点「刷新扫描」。
-- **会话管理** 显示当前原生会话落盘策略，可确认重置单条或全部绑定。全部重置包括快照中因容量限制未展示的绑定。标识已脱敏的条目不能直接按显示值重置。
+- **任务监控** 默认展示最近 30 条任务，列表采用紧凑三行展示，详情展示完整用量、工作目录、外部只读参考目录（多条默认折叠）、「派发提示词」（默认折叠）、Worktree 摘要与回复。点击「近期活动与思考」默认自动跟随最新，向上翻阅历史时自动暂停并按活动序号锚定位置，可随时点击「回到底部」恢复跟随；自动刷新期间点击其他任务会排队生效，切换 Tab 与刷新保留展开、滚动和焦点状态。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停，可手动刷新或关闭自动刷新。
+- **Harness 与模型** 默认仅展示本机已扫描到的入口（`ready` / `unverified`），点击「显示全部支持的 Harness」可展开查看包括未安装与可选入口在内的完整列表（依赖私有快照参数 `include_all_harnesses`）。卡片独立排序按钮（↑ / ↓）仅调整本机已发现入口顺序并保留隐藏入口既有槽位，点「恢复默认顺序」清除偏好。顺序保存在本机 SQLite，重启后保留，共享同一数据库的服务共用该偏好。只读服务也能调整排序，不影响 `harness_list` 的返回顺序。安装或升级 CLI 后点「刷新扫描」。
+- **会话管理** 在标题旁显示当前原生会话落盘策略，可确认重置单条或全部绑定。确认弹窗与当前上下文绑定，宿主变更时自动失效；操作成功但快照刷新失败时会明确提示，不重复提交写操作。全部重置包括快照中因容量限制未展示的绑定，标识已脱敏的条目不能直接按显示值重置。
 
-顶部状态条显示服务版本、模式、连接状态、最近成功刷新时间和连续失败次数。若只收到文本摘要，请核对宿主是否在 `capabilities.extensions["io.modelcontextprotocol/ui"]` 声明 `text/html;profile=mcp-app`。若提示未授权，请将 `harness_app_snapshot` 加入 MCP 白名单并重载服务。
+顶部采用两级状态条，常驻展示连接态、模式、刷新周期和最近成功时间，展开详情可查看服务版本、看板版本和连续失败次数。若只收到文本摘要，请核对宿主是否在 `capabilities.extensions["io.modelcontextprotocol/ui"]` 声明 `text/html;profile=mcp-app`。若提示未授权，请将 `harness_app_snapshot` 加入 MCP 白名单并重载服务。
 
 快照受字节预算限制，出现截断提示时可按任务 ID 单独查询。活动只展示 CLI 提供的近期信息。未声明 MCP Apps 能力的客户端调用 `harness_open_monitor` 会得到运行中和排队任务数、已就绪入口和会话数的文本摘要，无法调用私有快照工具。
 
