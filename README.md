@@ -4,7 +4,7 @@
 
 HarnessCue 是一个轻量、开源的本地 MCP 服务，让你在常用的 AI 编程客户端中，直接向其他已登录或配置好的编程助手委派任务，并统一查看进度和结果。
 
-[![v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563eb)](CHANGELOG.md)
+[![v0.2.1](https://img.shields.io/badge/version-v0.2.1-2563eb)](CHANGELOG.md)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=24.22.1](https://img.shields.io/badge/Node.js-%3E%3D24.22.1-43853d)](https://nodejs.org/)
 [![CI](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml/badge.svg)](https://github.com/litluo/HarnessCue/actions/workflows/ci.yml)
@@ -70,7 +70,7 @@ pnpm install --frozen-lockfile --prod
 node src/cli.ts --doctor && node src/cli.ts --print-config codex
 ```
 
-如需固定到 `v0.2.0` 发布标签，可将第一行替换为 `git clone --branch v0.2.0 --depth 1 https://github.com/litluo/HarnessCue.git && cd HarnessCue`。
+`v0.2.1` 标签发布后，如需固定到该版本，可将第一行替换为 `git clone --branch v0.2.1 --depth 1 https://github.com/litluo/HarnessCue.git && cd HarnessCue`。
 
 `--print-config` 仅输出模板，不会修改客户端配置。按下方指南合并配置，重载 MCP 或新建会话。仓库已包含预构建看板 HTML，无需安装开发依赖或手动构建。移动目录或更换 Node 路径后，请重新生成并更新配置。
 
@@ -101,6 +101,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 | `harness_ask` / `harness_run` | 同步只读问答 / 同步写入 |
 | `harness_start` | 异步启动，返回任务 ID、请求模式和实际模式 |
 | `harness_status` / `harness_cancel` | 查询、等待、分段读取回复 / 取消任务 |
+| `harness_threads` | 只读搜索和查看本机 Codex 原生会话，默认关闭，见[使用指南](docs/guide/user-guide.md#只读查询-codex-原生会话) |
 | `harness_sessions` | 查看或重置会话绑定 |
 | `harness_worktrees` | 查看、预检或清理托管工作树 |
 | `harness_open_monitor` | 打开看板，未声明 MCP Apps 能力时返回文本摘要 |
@@ -117,6 +118,8 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 
 `--read-only` 隐藏 `harness_run` 和 `harness_worktrees`，禁止异步写入和重置会话。看板刷新还需放行 App 私有工具 `harness_app_snapshot`。
 
+后台单次任务默认不限时。省略 `timeout_sec` 或传 `0` 均不设总超时，主代理可按需指定秒数。宿主的 `tool_timeout_sec` 仅限制单次 MCP 工具调用的等待窗口，不限制已启动的后台任务总时长。长任务建议用 `harness_start` 派发，再用 `harness_status` 分次等待。
+
 ## 进阶配置
 
 <details>
@@ -125,6 +128,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 | 变量 | 用途 |
 | --- | --- |
 | `HARNESSCUE_READ_ONLY` | 设为 `1` 启用只读服务 |
+| `HARNESSCUE_NATIVE_THREADS` | 默认 `off`。设置 `read` 后完整服务和只读服务均可读取 Codex 历史，包括其他项目的会话。仅对可信宿主开启 |
 | `HARNESSCUE_PERSIST_SESSIONS` | 默认 `auto`，有 `session_key` 请求保存原生会话，无键请求无痕（实际无痕支持情况取决于目标 CLI）。另可选 `always` 或 `never` |
 | `HARNESSCUE_ENTRY_<ID>` | 指定目标可执行文件绝对路径 |
 | `HARNESSCUE_CODEX_TRANSPORT` | 默认 `exec`，实验性 `app-server` 强制使用无痕线程 |
@@ -138,7 +142,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 ## 安全边界
 
 - **权限隔离**：仅在可信环境委派任务。沙箱能力依赖目标 CLI，源码和提示词可能发送到对应模型服务，请勿包含凭据。
-- **数据存储**：原生会话无痕时，HarnessCue 仍会在本机 SQLite 保存脱敏任务记录和看板偏好。
+- **数据存储**：原生会话无痕时，HarnessCue 仍会在本机 SQLite 保存脱敏任务记录和看板偏好。任务详情中的「派发提示词」默认折叠，保存上限为 16,384 个 Unicode 码点。
 - **工作树保护**：优先预检清理风险。强制删除前先停止外部写入，备份改动并保留所需提交。
 
 ## 升级与卸载

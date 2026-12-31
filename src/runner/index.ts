@@ -14,7 +14,7 @@ import { isEffortId, isModelId } from '../harnesses/models.ts'
 import type { HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
 import type { Task, Start, Inputs, SessionFilter, WorktreeResult } from '../contracts/tools.ts'
-import { Storage, replyPage } from '../storage/index.ts'
+import { Storage, replyPage, promptPreview } from '../storage/index.ts'
 import {
   resolveEphemeral,
   codexTransport,
@@ -188,6 +188,7 @@ export class Runner {
     const plan = isolated ? planWorktree(cwd) : undefined
     if (plan) this.checkWrite(plan.summary.worktree_path)
     const task: Task = {
+      prompt: promptPreview(input.prompt),
       isolation: input.isolation,
       task_id: randomUUID(),
       status: 'queued',
@@ -649,6 +650,9 @@ export class Runner {
         : Date.now() - (task.started_at ?? task.created_at)
       yield { ...task, duration_ms, activity: includeActivity ? task.activity : undefined }
     }
+  }
+  monitorTask(id: string) {
+    return this.snapshots([id], true).next().value
   }
   async waitForTasks(
     options: Inputs['harness_status'],

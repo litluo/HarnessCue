@@ -11,10 +11,17 @@ import { inactive, registerOwner, retireOwner } from './owner.ts'
 import { acquire, release, matching, type Lease } from './sessions.ts'
 import { boundedTasks, safeTask, statusBudget } from './tasks.ts'
 
-function replyPreview(reply: string) {
+import { cut, sanitizeActivityText } from '../adapters/redaction.ts'
+
+export function promptPreview(prompt: string) {
+  return replyPreview(sanitizeActivityText(prompt).toWellFormed(), true)
+}
+function replyPreview(reply: string, mark = false) {
   let end = 0,
     remaining = 16384
   for (const char of reply) {
+    if (mark && remaining === 1 && end + char.length < reply.length)
+      return reply.slice(0, end) + '…'
     end += char.length
     if (--remaining === 0) break
   }
@@ -211,16 +218,22 @@ export class Storage {
   }
   save(task: Task, effectiveCwd?: string) {
     const safe = safeTask(task)
+    if (safe.prompt) safe.prompt = promptPreview(safe.prompt)
     const snapshot = JSON.stringify(safe)
+    // A stored prompt contributes one property and its separating comma.
+    const promptBytes =
+      safe.prompt === undefined
+        ? 0
+        : Buffer.byteLength('"prompt":' + JSON.stringify(safe.prompt) + ',')
     // Keep status reads bounded even when a batch references many multi-MiB replies.
     const preview =
-      Buffer.byteLength(snapshot) > statusBudget
+      Buffer.byteLength(snapshot) - promptBytes > statusBudget
         ? JSON.stringify({
             ...safe,
             truncated: true,
             reply: safe.reply && replyPreview(safe.reply),
             activity: safe.activity?.slice(-8),
-            error: safe.error?.slice(0, 1024)
+            error: safe.error && cut(safe.error, 1024)
           })
         : null
     const target =

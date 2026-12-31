@@ -15,8 +15,9 @@ export function diskPath(path: string): string {
   if (parent === path) return path
   return join(diskPath(parent), basename(path))
 }
+export const nativeSessionPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 export function isNativeSessionId(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
+  return typeof value === 'string' && nativeSessionPattern.test(value)
 }
 // Keep Git attached to the checkout chosen by the caller, with no injected config.
 export function gitEnvironment(source = process.env): NodeJS.ProcessEnv {

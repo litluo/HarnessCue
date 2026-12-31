@@ -1,3 +1,5 @@
+import { nativeThreadsPolicy } from '../runner/environment.ts'
+import { nativeSessionPattern } from '../adapters/utils.ts'
 import { harnessAdapters } from '../adapters/registry.ts'
 import { harnessNames } from '../contracts/agents.ts'
 import { monitorUri, maxWaitMs, type Inputs } from '../contracts/tools.ts'
@@ -179,7 +181,8 @@ function tool(
   return {
     name,
     description: ['harness_ask', 'harness_start', 'harness_run'].includes(name)
-      ? description + ' fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
+      ? description +
+        ' timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
       : description,
     inputSchema: inputSchema.properties?.fast
       ? {
@@ -192,7 +195,10 @@ function tool(
       readOnlyHint,
       destructiveHint: !readOnlyHint,
       idempotentHint:
-        name === 'harness_list' || name === 'harness_status' || name === 'harness_cancel',
+        name === 'harness_threads' ||
+        name === 'harness_list' ||
+        name === 'harness_status' ||
+        name === 'harness_cancel',
       openWorldHint
     }
   }
@@ -214,7 +220,39 @@ status.anyOf = [
   object({ ...wait, limit })
 ]
 
+const threadBase = { harness: choice('codex'), cursor: string(512) }
+const threadList = {
+  ...threadBase,
+  action: choice('list'),
+  query: string(),
+  cwd,
+  limit: integer(1, 50)
+}
+const threadRead = {
+  ...threadBase,
+  action: choice('read'),
+  thread_id: string(128, nativeSessionPattern.source),
+  turn_limit: integer(1, 20),
+  order: choice('desc', 'asc'),
+  include_outputs: boolean
+}
+const threads = object(
+  { ...threadList, ...threadRead, action: choice('list', 'read') },
+  'action',
+  'harness'
+)
+threads.anyOf = [
+  object(threadList, 'action', 'harness'),
+  object(threadRead, 'action', 'harness', 'thread_id')
+]
+
 export const tools = [
+  tool(
+    'harness_threads',
+    '只读查询本机 Codex 原生会话。list 可按 query 和 cwd 搜索，read 按 thread_id 读取消息，默认最近 5 轮。仅按需开启 include_outputs 获取命令与工具摘要。用 next_cursor 翻页。',
+    threads,
+    true
+  ),
   {
     ...tool(
       'harness_open_monitor',
@@ -306,7 +344,8 @@ export const textTools = tools
   })
 
 export function availableTools(apps: boolean, readOnly: boolean) {
-  const visible = apps ? tools : textTools
+  const enabled = nativeThreadsPolicy() === 'read'
+  const visible = (apps ? tools : textTools).filter((t) => enabled || t.name !== 'harness_threads')
   if (!readOnly) return visible
   return visible
     .filter((t) => t.name !== 'harness_run' && t.name !== 'harness_worktrees')

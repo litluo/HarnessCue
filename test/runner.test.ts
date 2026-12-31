@@ -439,3 +439,33 @@ test('confirmed cancellation leaves the directory writable', async (t) => {
     await r.close()
   }
 })
+
+test('only explicit positive total timeouts schedule a deadline and stored prompts are bounded', async (t) => {
+  setup(t)
+  const r = new Runner()
+  try {
+    const prompt = 'password=SECRET\n' + '😀'.repeat(17000)
+    for (const options of [{}, { timeout_sec: 0 }, { timeout_sec: 123 }]) {
+      const { task_id, done } = r.start({ harness: 'claude', prompt, ...options })
+      const job = r['jobs'].get(task_id)!
+      assert.equal(!!job.timer, !!options.timeout_sec)
+      assert.equal(job.input.prompt, prompt)
+      const saved = r.db.task(task_id)!.prompt!
+      assert.equal([...saved].length, 16384)
+      assert.ok(saved.endsWith('😀…'))
+      assert.doesNotMatch(saved, /SECRET/)
+      assert.ok(!('prompt' in (await r.waitForTasks({ task_id }))[0]))
+      assert.ok(!('prompt' in (await r.cancel(task_id))))
+      await done
+    }
+    const response = await executeTool(
+      r,
+      'harness_ask',
+      { harness: 'claude', prompt: 'hello' },
+      r.shutdownSignal
+    )
+    assert.ok(!('prompt' in response))
+  } finally {
+    await r.close()
+  }
+})

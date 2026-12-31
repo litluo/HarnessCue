@@ -499,6 +499,34 @@ function reportedConfigs(
   })
 }
 
+export function collectEnabledMcp(
+  config: unknown,
+  enabled: McpServers
+): asserts config is Record<string, unknown> {
+  if (!plainObject(config) || !plainObject(config.mcp_servers)) throw unverifiedMcp()
+  for (const [name, entry] of Object.entries(config.mcp_servers)) {
+    if (
+      !name.trim() ||
+      !name.isWellFormed() ||
+      pathControlCharacters.test(name) ||
+      !plainObject(entry) ||
+      (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') ||
+      (entry.url !== undefined && typeof entry.url !== 'string') ||
+      (entry.command !== undefined && typeof entry.command !== 'string')
+    )
+      throw unverifiedMcp()
+    if (entry.enabled !== false)
+      enabled.set(
+        name,
+        typeof entry.url === 'string'
+          ? 'url'
+          : typeof entry.command === 'string'
+            ? 'command'
+            : undefined
+      )
+  }
+}
+
 async function enabledMcpServers(
   probe: CallProbe,
   cwd: string,
@@ -559,28 +587,7 @@ async function enabledMcpServers(
           }
           const result = record(message.result),
             config = result.config
-          if (!plainObject(config) || !plainObject(config.mcp_servers)) throw unverifiedMcp()
-          for (const [name, entry] of Object.entries(config.mcp_servers)) {
-            if (
-              !name.trim() ||
-              !name.isWellFormed() ||
-              pathControlCharacters.test(name) ||
-              !plainObject(entry) ||
-              (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') ||
-              (entry.url !== undefined && typeof entry.url !== 'string') ||
-              (entry.command !== undefined && typeof entry.command !== 'string')
-            )
-              throw unverifiedMcp()
-            if (entry.enabled !== false)
-              enabled.set(
-                name,
-                typeof entry.url === 'string'
-                  ? 'url'
-                  : typeof entry.command === 'string'
-                    ? 'command'
-                    : undefined
-              )
-          }
+          collectEnabledMcp(config, enabled)
           loaded = reportedConfigs(result.layers, cwd, home)
           const feature = proxyFeatures.find((key) => record(config.features)[key] === true)
           if (feature) throw forcedProxy(feature)

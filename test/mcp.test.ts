@@ -469,3 +469,21 @@ test('single status pages the full sanitized snapshot by code point within the e
     await r.close()
   }
 })
+
+test('dispatch tools document unlimited timeout for both service modes', () => {
+  for (const ro of [true, false]) {
+    for (const name of ro
+      ? ['harness_ask', 'harness_start']
+      : ['harness_ask', 'harness_run', 'harness_start']) {
+      const tool = availableTools(false, ro).find((t) => t.name === name)!
+      assert.match(
+        tool.description,
+        /timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）/
+      )
+      const input = { harness: 'codex', prompt: 'ok', cwd: '.' }
+      assert.ok(valid(tool.inputSchema, input))
+      assert.ok(valid(tool.inputSchema, { ...input, timeout_sec: 0 }))
+      assert.ok(!valid(tool.inputSchema, { ...input, timeout_sec: -1 }))
+    }
+  }
+})

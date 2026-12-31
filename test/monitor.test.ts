@@ -913,3 +913,119 @@ test('monitor budget preserves surrogate pairs at reply, error and warning bound
     await r.close()
   }
 })
+
+test('SQLite status capacity excludes prompts and preview errors preserve Unicode', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  r.list = async () => []
+  try {
+    const { call, handshake } = client(r)
+    await handshake()
+    const task: Task = {
+      task_id: 'long',
+      status: 'succeeded',
+      harness: 'codex',
+      mode: 'text',
+      effective_mode: 'text',
+      created_at: 1,
+      duration_ms: 0,
+      cwd: '.',
+      prompt: '😀'.repeat(16384),
+      reply: 'x'.repeat(460 * 1024)
+    }
+    r.db.save(task)
+    const status = JSON.parse(
+      (await call('harness_status', { task_id: 'long' })).result.content[0].text
+    ).tasks[0]
+    assert.equal(status.reply.length, task.reply!.length)
+    assert.ok(!('prompt' in status))
+    assert.equal(r.db.task('long', true)?.prompt, task.prompt)
+    const detail = async (task_id: string) =>
+      (await call('harness_app_snapshot', { task_id })).result.structuredContent.detail
+    assert.ok((await detail('long')).prompt.startsWith('😀'))
+    const prefix = 'a'.repeat(1023)
+    r.db.save({
+      ...task,
+      task_id: 'error',
+      reply: 'x'.repeat(statusBudget),
+      error: prefix + '😀end'
+    })
+    const error = (await detail('error')).error
+    assert.ok(error.isWellFormed())
+    assert.equal(error, prefix)
+  } finally {
+    await r.close()
+  }
+})
+
+test('only selected detail shows a collapsed prompt and refresh preserves expansion', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  r.list = async () => []
+  try {
+    const { call, handshake } = client(r)
+    await handshake()
+    const task: Task = {
+      task_id: 'old',
+      status: 'succeeded',
+      harness: 'codex',
+      mode: 'text',
+      effective_mode: 'text',
+      created_at: 1,
+      duration_ms: 0,
+      cwd: '.'
+    }
+    r.db.save(task)
+    r.db.save({
+      ...task,
+      task_id: 'new',
+      prompt: '<b>hello</b> password=SECRET',
+      activity: [{ kind: 'thinking', at: 'now', label: 'recent', seq: 1 }]
+    })
+    const load = async (task_id: string) => (await call('harness_app_snapshot', { task_id })).result
+    const initial = await load('new')
+    assert.doesNotMatch(JSON.stringify(initial), /SECRET/)
+    assert.ok(initial.structuredContent.tasks.every((row: Task) => !('prompt' in row)))
+    assert.match(initial.structuredContent.detail.prompt, /REDACTED/)
+    let next = initial
+    const { elements, wait } = mountMonitor(initial, async () => next)
+    await wait('派发提示词')
+    const panel = () =>
+      elements.main.querySelectorAll('details').find((el) => el.dataset.id === 'task-prompt')
+    assert.equal(panel()!.open, false)
+    assert.equal(panel()!.children[1].tag, 'pre')
+    assert.ok(
+      elements.main.text.indexOf('派发提示词') < elements.main.text.indexOf('近期活动与思考')
+    )
+    panel()!.open = true
+    const refresh = async () => {
+      elements['#refresh'].onclick()
+      for (let i = 0; i < 200 && elements['#refresh'].disabled; i++) await delay(10)
+      assert.ok(!elements['#refresh'].disabled)
+    }
+    const before = panel()
+    await refresh()
+    assert.notEqual(panel(), before)
+    assert.ok(panel()!.open)
+    r.db.save({ ...task, task_id: 'other', prompt: 'second prompt' })
+    next = await load('other')
+    await refresh()
+    assert.equal(panel()!.open, false)
+    next = await load('old')
+    await refresh()
+    assert.equal(panel(), undefined)
+    r.db.save({
+      ...task,
+      task_id: 'big',
+      prompt: 'a' + '😀'.repeat(20000),
+      reply: '中'.repeat(18000),
+      activity: [{ kind: 'thinking', at: 'now', label: 'recent', seq: 1 }]
+    })
+    const { detail } = (await load('big')).structuredContent
+    assert.ok(detail.truncated && detail.prompt.isWellFormed())
+    assert.ok(detail.prompt.length < 16384)
+    assert.equal(detail.activity[0].label, 'recent')
+    const json = JSON.stringify(detail)
+    assert.ok(Buffer.byteLength(json) + Buffer.byteLength(JSON.stringify(json)) + 8 <= 132 * 1024)
+  } finally {
+    await r.close()
+  }
+})

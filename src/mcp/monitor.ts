@@ -95,6 +95,7 @@ function taskView(task: Task, detail = false) {
   const view = displayTask(task)
   if (!detail) {
     if (view.worktree) view.worktree = compactWorktree(view.worktree)
+    delete view.prompt
     delete view.reply
     delete view.activity
     delete view.error
@@ -104,7 +105,9 @@ function taskView(task: Task, detail = false) {
   // Preserve recent steps even when a large reply needs shortening.
   while (cost(view) > 132 * 1024) {
     view.truncated = true
-    if (view.reply && view.reply.length > 4096)
+    if (view.prompt && view.prompt.length > 1024)
+      view.prompt = clip(view.prompt, Math.floor(view.prompt.length / 2))
+    else if (view.reply && view.reply.length > 4096)
       view.reply = clip(view.reply, Math.floor(view.reply.length / 2))
     else if (view.activity && view.activity.length > 1)
       view.activity = view.activity.slice(Math.ceil(view.activity.length / 2))
@@ -131,9 +134,7 @@ export async function snapshot(
   signal.throwIfAborted()
   const recent = await r.waitForTasks({ limit: args.limit ?? 30 }, signal)
   const id = args.task_id ?? recent[0]?.task_id
-  const selected = id
-    ? (await r.waitForTasks({ task_id: id, include_activity: true }, signal))[0]
-    : undefined
+  const selected = id ? r.monitorTask(id) : undefined
   const detail = selected ? taskView(selected, true) : undefined
   const harnessOrder =
     args.harness_order === undefined

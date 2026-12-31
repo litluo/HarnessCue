@@ -210,7 +210,15 @@ export function tasks(
   if (current.worktree) panel.append(worktreePanel(current, data.readOnly ? undefined : remove))
   if (current.warning) panel.append(el('p', 'warning', current.warning))
   if (current.error) panel.append(el('p', 'error', current.error))
-  if (current.truncated) panel.append(el('p', 'warning', '内容已截断，仅展示部分活动或回复。'))
+  if (current.truncated)
+    panel.append(el('p', 'warning', '内容已截断，仅展示部分提示词、活动或回复。'))
+  if (current.prompt) {
+    const prompt = el('details')
+    prompt.dataset.id = 'task-prompt'
+    prompt.dataset.task = current.task_id
+    prompt.append(el('summary', '', '派发提示词'), el('pre', '', current.prompt))
+    panel.append(prompt)
+  }
   const timeline = el('div', 'timeline')
   for (const event of current.activity ?? []) {
     const node = el('div', 'event ' + event.kind)

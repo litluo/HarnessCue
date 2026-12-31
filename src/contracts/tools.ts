@@ -57,6 +57,7 @@ export type Start = Request & { allow_fallback?: boolean; isolation?: Isolation 
     | { mode?: 'read' | 'text' }
   )
 export interface Task {
+  prompt?: string
   task_id: string
   harness: HarnessId
   cwd: string
@@ -130,7 +131,52 @@ export interface Snapshot {
   sessions: MonitorSession[]
   truncated: boolean
 }
+export type ThreadQuery = { harness: 'codex'; cursor?: string } & (
+  | { action: 'list'; query?: string; cwd?: string; limit?: number }
+  | {
+      action: 'read'
+      thread_id: string
+      turn_limit?: number
+      order?: 'desc' | 'asc'
+      include_outputs?: boolean
+    }
+)
+export interface ThreadSummary {
+  thread_id: string
+  name?: string
+  preview?: string
+  cwd?: string
+  model?: string
+  effort?: string
+  status?: string
+  source?: string
+  ephemeral?: boolean
+  created_at?: number
+  updated_at?: number
+  git_branch?: string
+}
+export interface ThreadTurn {
+  turn_id: string
+  status?: string
+  started_at?: number
+  completed_at?: number
+  duration_ms?: number
+  messages: { role: 'user' | 'assistant'; text: string; phase?: string }[]
+  outputs?: {
+    type: string
+    command?: string
+    name?: string
+    status?: string
+    exit_code?: number
+    output?: string
+  }[]
+}
+export type ThreadPage = { next_cursor?: string; truncated: boolean } & (
+  | { threads: ThreadSummary[] }
+  | { thread: ThreadSummary; turns: ThreadTurn[] }
+)
 export interface Inputs {
+  harness_threads: ThreadQuery
   harness_open_monitor: { tab?: MonitorTab; task_id?: string }
   harness_app_snapshot: {
     harness_order?: HarnessId[]
@@ -164,6 +210,7 @@ export interface Inputs {
   harness_sessions: SessionFilter & { action: 'list' | 'reset' }
 }
 export interface Outputs {
+  harness_threads: ThreadPage
   harness_open_monitor: Snapshot & { tab: MonitorTab; task_id?: string }
   harness_app_snapshot: Snapshot
   harness_list: { harnesses: (Harness | MonitorHarness)[]; truncated?: boolean }

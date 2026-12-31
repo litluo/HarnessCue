@@ -85,7 +85,7 @@ export function snippets(
   }
   for (const value of Object.values(result))
     value.instructions +=
-      ' 配置写入 → 服务可启动 → 工具已发现 → 当前会话可用（需重载 MCP 或新建会话） → 看板可用。若宿主配置工具白名单，开启看板必须同时放行私有工具 harness_app_snapshot。'
+      ' 配置写入 → 服务可启动 → 工具已发现 → 当前会话可用（需重载 MCP 或新建会话） → 看板可用。若宿主配置工具白名单，开启看板必须同时放行私有工具 harness_app_snapshot。原生历史查询默认关闭，仅在信任宿主时为服务设置 HARNESSCUE_NATIVE_THREADS=read 并放行 harness_threads。'
   result.codex.instructions +=
     ' 单独合并以下设置，已有 [features] 表时仅添加或更新键值：\n[features]\nenable_mcp_apps = true'
   return result

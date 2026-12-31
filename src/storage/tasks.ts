@@ -54,6 +54,7 @@ export function boundedTasks(rows: Iterable<Task>, count: number, remaining = st
   for (const row of rows) {
     const budget = Math.floor(remaining / Math.max(1, count - result.length))
     let task = displayTask(row)
+    delete task.prompt
     if (size(task) > budget) {
       task = { ...task, truncated: true }
       if (task.reply && task.reply.length > budget / 8)

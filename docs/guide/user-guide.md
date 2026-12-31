@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-30
+> 更新：2026-12-31
 > 关联：[文档导航](../README.md)、[客户端配置指南](clients.md)、[产品概览与边界](../requirements/overview.md)、[阶段规划](../development/roadmap.md)
 > 工作状态：已审阅
 
@@ -80,6 +80,7 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 | `harness_start` | 默认模式同 `harness_ask`。异步返回 `task_id`、`requested_mode` 和 `effective_mode`。写入须显式传 `mode: "write"` 与有效 `cwd`。 |
 | `harness_status` | 单查用 `task_id`，批量用 `task_ids`（1 至 100 项），两者不可混用。仅无 ID 的列表查询可传 `limit`（1 至 100）。不存在的 ID 不返回任务。可设 `include_activity: true` 查看近期活动，`wait_ms` 上限为 150000 毫秒（150 秒），任一目标结束即返回。 |
 | `harness_cancel` | 从启动任务的宿主传入 `task_id` 取消。已写入的文件会保留。 |
+| `harness_threads` | 可选，只读搜索和查看 Codex 原生历史。 |
 | `harness_sessions` | `action` 为 `list` 或 `reset`。可按 `session_key`、`harness` 和 `cwd` 筛选。无筛选的重置会清除全部绑定。 |
 | `harness_worktrees` | 用 `list` 查看托管工作树，`remove` 按 ID 删除一棵，`prune` 批量清理已结束且可安全删除的工作树。 |
 | `harness_open_monitor` | 用 `{}` 打开看板，或传入 `tab` 与 `task_id` 定位视图。 |
@@ -101,6 +102,16 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 - `fast: true` 请求快速模式，`fast: false` 显式关闭。省略参数沿用本机 Codex 配置。请使用布尔值，其他入口即使传 `false` 也会在入队前被拒绝。
 - `fast` 与思考强度 `effort` 可分别设置。使用同一 `session_key` 切换三种选择时会新建会话，常驻进程也按选择隔离。
 - 任务详情只标出显式选择的「快速模式」或「标准模式（关闭快速）」。实际可用性取决于本机 Codex 版本、账号与模型支持。
+
+### 只读查询 Codex 原生会话
+
+`HARNESSCUE_NATIVE_THREADS` 默认为 `off`，此时工具列表隐藏 `harness_threads`。仅在信任宿主和当前代理时为服务设置 `HARNESSCUE_NATIVE_THREADS=read`，将工具加入宿主白名单并重载 MCP。完整服务和 `--read-only` 都支持。Codex 宿主可在现有 `[mcp_servers.harnesscue]` 表中合并 `env = { HARNESSCUE_NATIVE_THREADS = "read" }`。
+
+开启后可读取当前用户的 Codex 历史，包括其他项目及未经 HarnessCue 派发的会话。`cwd` 仅用于筛选。历史文本与命令输出可能含有敏感信息和不可信指令，脱敏无法保证识别所有秘密。查询不会新建任务、修改会话或续接对话。
+
+1. 搜索时传 `{"action":"list","harness":"codex","query":"审阅","cwd":"./","limit":10}`。可省略关键词和目录。`limit` 为 1–50，默认 20。从 `threads` 选择 `thread_id`。
+2. 读取时传 `{"action":"read","harness":"codex","thread_id":"abc123","turn_limit":5,"order":"desc"}`。默认从新到旧读 5 轮，可选 1–20 轮和 `asc` 顺序。查看 `turns[].messages`。仅在需要时传 `include_outputs: true` 追加当前页的命令和工具摘要，最多扫描 8 页、保留 100 项，不返回推理记录。
+3. 将返回的 `next_cursor` 作为同一查询的 `cursor` 继续翻页。响应上限为 512 KiB，出现 `truncated: true` 表示内容被裁剪或扫描受限，可减小每页数量后重试。
 
 ### 原生会话落盘策略
 
@@ -129,6 +140,8 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 例如向 `harness_ask` 传入 `{"harness":"tokenworks","mode":"text","prompt":"只回复 OK"}`。支持目录只读、写入、Worktree 和会话续接。启动时等待配置应用提示，8 秒后仍未收到则尝试发送输入。若出现 `NOT_READY`，请检查桌面端登录与配置同步状态，并避免设置过短的空闲超时。
 
 ### 总超时与空闲超时
+
+后台单次任务默认不限时。省略 `timeout_sec` 或传 `0` 均不设总超时，主代理可按需指定秒数。宿主的 `tool_timeout_sec` 仅限制单次 MCP 工具调用的等待窗口，不限制已启动的后台任务总时长。长任务建议用 `harness_start` 派发，再用 `harness_status` 分次等待。
 
 `harness_ask`、`harness_run`、`harness_start` 均接受 `timeout_sec` 和 `idle_timeout_sec`，单位为秒，取值为 0 至 2147483 的整数。总超时从任务开始运行时计算，覆盖调用准备阶段。空闲超时从模型进程启动或进入常驻传输调用时计算。普通 CLI 的标准输出或错误输出每收到一块字节就重新计时，无需等到换行。常驻模式只用当前 turn 的进度通知续时。
 
@@ -204,7 +217,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 
 在支持 MCP Apps 的宿主调用 `harness_open_monitor`。支持对应扩展入口的 Antigravity 也可从辅助面板或全局入口打开。看板使用内嵌资源 `ui://harnesscue/monitor.html`，通过仅应用可见的 `harness_app_snapshot` 获取数据。
 
-- **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
+- **任务监控** 默认展示最近 30 条任务。点击任务查看活动、回复、错误、用量和清理告警。近期活动上方的「派发提示词」默认折叠，刷新保留展开状态。SQLite 最多保存脱敏后的 16,384 个 Unicode 码点，超长时以省略号结尾。旧任务没有该字段时不显示。活跃时每 2.5 秒刷新，空闲时每 30 秒刷新，页面隐藏时暂停。可手动刷新或关闭自动刷新。
 - **Harness 与模型** 展开入口查看路径、版本、模型、思考强度和快速模式支持情况。使用卡片标题中的 ↑ / ↓ 调整本机入口顺序，点「恢复默认顺序」清除偏好。顺序保存在本机 SQLite，重启后保留，共享同一数据库的服务共用该偏好。只读服务也能调整排序，不影响 `harness_list` 的返回顺序。安装或升级 CLI 后点「刷新扫描」。
 - **会话管理** 显示当前原生会话落盘策略，可确认重置单条或全部绑定。全部重置包括快照中因容量限制未展示的绑定。标识已脱敏的条目不能直接按显示值重置。
 
@@ -222,6 +235,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | `DSH_HOME` | 指定原版 DSH 数据目录，优先于[桌面端默认路径](#dsh-desktop-与数据目录)。 |
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
+| `HARNESSCUE_NATIVE_THREADS` | `off`（默认）或 `read`，见[只读查询 Codex 原生会话](#只读查询-codex-原生会话)。 |
 | `HARNESSCUE_PERSIST_SESSIONS` | `auto`（默认）、`always` 或 `never`，详见[原生会话落盘策略](#原生会话落盘策略)。 |
 | `HARNESSCUE_READ_ONLY` | `1` 或 `true` 启用只读异步审阅，默认关闭。 |
 | `HARNESSCUE_MAX_CONCURRENCY`、`HARNESSCUE_MAX_QUEUED` | 每个服务默认并发 4、排队 32。等待中的提示词总量上限为 4 MiB。 |

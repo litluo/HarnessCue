@@ -44,11 +44,18 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
     querySelector(key: string) {
       return (elements[key] ??= new Element())
     }
-    querySelectorAll(key: string) {
+    tag = ''
+    querySelectorAll(key: string): Element[] {
+      if (key === 'details' || key === 'details[open]')
+        return this.children.flatMap((child) =>
+          child.tag === 'details' && (key === 'details' || child.open)
+            ? [child]
+            : child.querySelectorAll(key)
+        )
       return key === 'nav button' ? tabs : []
     }
-    createElement() {
-      return new Element()
+    createElement(tag: string) {
+      return Object.assign(new Element(), { tag })
     }
     addEventListener() {}
     get text(): string {

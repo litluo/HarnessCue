@@ -180,7 +180,9 @@ function render() {
   for (const node of tabs) node.setAttribute('aria-pressed', String(node.dataset.tab === tab))
   if (!data) return
   const expanded = new Set(
-    [...view.querySelectorAll('details[open]')].map((n) => n.getAttribute('data-id'))
+    [...view.querySelectorAll<HTMLDetailsElement>('details[open]')]
+      .filter((n) => !n.dataset.task || n.dataset.task === data?.detail?.task_id)
+      .map((n) => n.dataset.id)
   )
   const scroll = view.querySelector('.list')?.scrollTop ?? 0
   const timeline = view.querySelector('.timeline')

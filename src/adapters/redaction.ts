@@ -1,6 +1,7 @@
 import type { ActivityEvent } from '../contracts/activity.ts'
 export type ActivityInput = Omit<ActivityEvent, 'seq' | 'at'>
-const cut = (text: string, limit: number) => text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+export const cut = (text: string, limit: number) =>
+  text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
 export const activityRedacted = '[REDACTED]'
 export const privateKeyMarker =
   /-----(BEGIN|END) ([A-Z0-9 _./-]{0,128}PRIVATE KEY[A-Z0-9 _./-]{0,128}?)-----/gi

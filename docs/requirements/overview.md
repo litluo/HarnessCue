@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-29
-> 更新：2026-12-30
+> 更新：2026-12-31
 > 关联：[文档导航](../README.md)、[技术栈与架构](../development/architecture.md)、[演进定位与后续规划](../development/roadmap.md)
 > 工作状态：已审阅
 
@@ -18,7 +18,7 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 
 ## 核心 MCP 工具面
 
-模型可见 9 个工具。支持 MCP Apps 的宿主另有 1 个仅供 App 调用的快照工具。
+完整服务默认向模型提供 9 个工具，另有 1 个可选的原生历史查询工具。支持 MCP Apps 的宿主另有 1 个仅供 App 调用的快照工具。
 
 | 工具名 | 性质 | 职责 |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 | `harness_start` | 异步 | 在后台异步启动长耗时任务并立即返回 `task_id`、`requested_mode`、`effective_mode`，支持一次并行派发多个不同 Harness。 |
 | `harness_status` | 只读 | 查询单个或多个后台任务的状态、阶段进展摘要、耗时、用量与最终结果，支持轻量等待（`wait_ms`）和单任务长回复分段读取。 |
 | `harness_cancel` | 控制 | 取消排队任务或请求终止运行中的进程树。取消不直接删除工作树，已开始开发的目录保留供检查。 |
+| `harness_threads` | 可选只读 | 仅当 `HARNESSCUE_NATIVE_THREADS=read` 时允许完整或只读服务搜索、分页读取 Codex 原生会话。默认 `off`，其他值报错。仅按需读取命令与工具摘要，响应不超过 512 KiB，不返回原生文件路径和仓库远端地址。 |
 | `harness_sessions` | 管理 | 查看、复用或重置按 `session_key` 绑定的原生会话句柄，支持多轮上下文续接并避免孤立会话堆积。 |
 | `harness_open_monitor` | 只读 | 显示实时状态看板，未声明 UI 能力的宿主获得文本摘要。 |
 | `harness_worktrees` | 管理 | 列出、预览或清理托管工作树，分别展示未提交变更与相对基线的提交成果。看板先预检，强制清理需二次确认。 |
@@ -35,6 +36,8 @@ HarnessCue 将多 Harness 的本机入口探测、模型与思考强度解析、
 
 ## 委派与接入验收
 
+- 后台任务默认不限时，省略 `timeout_sec` 或传 0 均不设总超时。宿主等待窗口独立于任务时长。
+- 仅看板任务详情显示默认折叠的派发提示词，刷新保留展开状态。保存前脱敏并限制为 16,384 个 Unicode 码点，兼容缺少该字段的历史记录。
 - 完整和只读服务均按目录是否提供为 `harness_ask` 和 `harness_start` 选择 `read` 或 `text`。异步写入必须显式指定 `write` 和有效目录。
 - 目标不支持工作区只读时，显式 `read` 只有传入 `allow_fallback: true` 才可降级。省略模式并提供目录时，除显式禁止外保留降级。所有降级均在任务与回执中标注 `degraded` 和 `warning`。
 - `harness_status` 仅单查支持 `reply_offset` 或 `reply_length`，返回脱敏后分段、总字符数和是否还有后续内容。总响应预算为 512 KiB。

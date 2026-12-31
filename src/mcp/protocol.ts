@@ -68,7 +68,7 @@ export function createProtocol(runtime: Runtime) {
     if (
       method === 'tools/call' &&
       record(params) &&
-      params.name === 'harness_status' &&
+      (params.name === 'harness_status' || params.name === 'harness_threads') &&
       typeof id === 'string' &&
       Buffer.byteLength(JSON.stringify(id)) > statusBudget - 1024
     )
@@ -135,6 +135,12 @@ export function createProtocol(runtime: Runtime) {
         )
           return rpcError(id, -32602, '只读服务未启用该工具。')
         const tool = visible.find((t) => t.name === params.name)
+        if (!tool && params.name === 'harness_threads')
+          return rpcError(
+            id,
+            -32602,
+            '原生会话查询默认关闭。请在服务环境设置 HARNESSCUE_NATIVE_THREADS=read 并重载 MCP。'
+          )
         const args = params.arguments === undefined ? {} : params.arguments
         if (!tool || !record(args)) return invalid()
         if (
@@ -159,14 +165,14 @@ export function createProtocol(runtime: Runtime) {
             if (controller.signal.aborted) return
             return result({ content: [{ type: 'text', text }] })
           }
-          // Reserve the actual escaped ID, content block and tasks wrapper.
-          const budget =
-            tool.name === 'harness_status'
-              ? statusBudget -
-                Buffer.byteLength(
-                  JSON.stringify(result({ content: [{ type: 'text', text: '{"tasks":[]}' }] }))
-                )
-              : undefined
+          // Reserve the escaped ID, text block and (for status) the tasks wrapper.
+          let budget: number | undefined
+          if (tool.name === 'harness_threads' || tool.name === 'harness_status') {
+            const text = tool.name === 'harness_status' ? '{"tasks":[]}' : ''
+            budget =
+              statusBudget -
+              Buffer.byteLength(JSON.stringify(result({ content: [{ type: 'text', text }] })))
+          }
           const value = await executeTool(runtime, tool.name, args, signal, budget)
           if (controller.signal.aborted) return
           const failed =

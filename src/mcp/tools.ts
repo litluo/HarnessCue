@@ -1,3 +1,6 @@
+import { queryThreads } from '../adapters/codex-threads.ts'
+import { DomainError } from '../adapters/utils.ts'
+import { nativeThreadsPolicy } from '../runner/environment.ts'
 import { sanitizeActivityText } from '../adapters/redaction.ts'
 import { sessionList, sessionLimit, displayWorktrees } from './display.ts'
 import { boundedTasks } from '../storage/tasks.ts'
@@ -26,6 +29,15 @@ const handlers: Handlers = {
   harness_app_snapshot: snapshot,
   async harness_worktrees(r, args, signal) {
     return displayWorktrees(await r.worktrees(args, signal))
+  },
+  async harness_threads(r, args, signal, budget) {
+    if (nativeThreadsPolicy() !== 'read')
+      throw new DomainError('请设置 HARNESSCUE_NATIVE_THREADS=read。')
+    const query = args.action === 'list' && args.cwd ? { ...args, cwd: directory(args.cwd) } : args
+    const [codex] = await r.list({ harness: 'codex' }, signal)
+    signal.throwIfAborted()
+    if (!codex?.path || codex.status !== 'ready') throw new DomainError('未找到可用的 Codex 入口。')
+    return queryThreads(codex.path, query, signal, budget)
   },
   async harness_list(r, args, signal) {
     return harnessList(await r.list(args, signal))

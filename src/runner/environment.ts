@@ -35,6 +35,13 @@ export function idleTimeout(value?: number, env = process.env) {
   return seconds
 }
 
+export function nativeThreadsPolicy(env = process.env) {
+  const policy = env.HARNESSCUE_NATIVE_THREADS ?? 'off'
+  if (policy !== 'off' && policy !== 'read')
+    throw new DomainError('HARNESSCUE_NATIVE_THREADS 只支持 off 或 read。')
+  return policy
+}
+
 export function codexTransport(env = process.env) {
   const mode = env.HARNESSCUE_CODEX_TRANSPORT ?? 'exec'
   if (mode !== 'exec' && mode !== 'app-server')
