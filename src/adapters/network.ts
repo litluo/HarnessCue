@@ -110,6 +110,13 @@ export function failedSandboxOutput(item: Row) {
     )
   )
 }
+function contentParts(event: Row) {
+  const nested = record(event.message).content
+  return [
+    ...(Array.isArray(nested) ? nested : []),
+    ...(Array.isArray(event.content) ? event.content : [])
+  ]
+}
 export function toolResults(event: Row) {
   if (event.type === 'tool_result') return [event]
   if (event.type === 'item.completed') {
@@ -121,8 +128,8 @@ export function toolResults(event: Row) {
     )
       return [item]
   }
-  const content = record(event.message).content
-  if (event.type === 'user' && Array.isArray(content))
+  const content = contentParts(event)
+  if (event.type === 'user' && content.length)
     return content.map(record).filter((part) => part.type === 'tool_result')
   return []
 }
@@ -155,21 +162,20 @@ export function classifyOutput(line: string, event?: Row): Observation {
       ? progress
       : noise
   if (event.type === 'assistant' || event.type === 'user') {
-    const content = record(event.message).content
-    return Array.isArray(content) &&
-      content.some((v) => {
-        const part = record(v)
-        return (
-          part.type === 'tool_result' ||
-          part.type === 'tool_use' ||
-          Boolean(part.text || part.thinking)
-        )
-      })
+    const content = contentParts(event)
+    return content.some((v) => {
+      const part = record(v)
+      return (
+        part.type === 'tool_result' ||
+        part.type === 'tool_use' ||
+        Boolean(part.text || part.thinking || part.reasoning)
+      )
+    })
       ? progress
       : noise
   }
-  if (event.type === 'text' || event.type === 'thinking')
-    return event.text || event.delta ? progress : noise
+  if (event.type === 'text' || event.type === 'thinking' || event.type === 'reasoning')
+    return event.text || event.delta || event.reasoning || event.thinking ? progress : noise
   if (event.type === 'stream_event')
     return record(event.event).type === 'content_block_delta' ? progress : noise
   return [

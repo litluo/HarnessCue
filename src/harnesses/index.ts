@@ -33,7 +33,7 @@ import type {
 } from '../adapters/types.ts'
 
 type Preferences = Partial<Record<HarnessId, HarnessEntryPreference>>
-type FileProbe = { realPath: string; executable: boolean }
+type FileProbe = { realPath: string; executable: boolean; readable?: boolean }
 export type HarnessScanOptions = Partial<DiscoveryEnvironment> & {
   probeRoot?: string
   id?: HarnessId
@@ -223,7 +223,13 @@ async function probeFile(path: string, signal?: AbortSignal): Promise<FileProbe 
     () => true,
     () => false
   )
-  return { realPath, executable }
+  const readable =
+    executable ||
+    (await access(path, constants.R_OK).then(
+      () => true,
+      () => false
+    ))
+  return { realPath, executable, readable }
 }
 
 function launchQuery(run: ProbeQuery, launch?: Launch | null): ProbeQuery {
@@ -315,7 +321,7 @@ async function probe(
       if (skipVerifyReason) return { ...result, note: skipVerifyReason }
       if (mode !== 'auto' && mode !== 'custom' && source !== mode)
         return { ...result, note: '当前入口模式未启用此来源，未执行探测。' }
-      if (!info.executable) return { ...result, note: '当前账户无法执行此文件。' }
+
       try {
         executableCommand(path, ['--version'], env.platform, env.env)
       } catch {
@@ -325,16 +331,21 @@ async function probe(
         }
       }
       try {
-        const run = launchQuery(query(path), adapter.resolveLaunch?.(path, env.platform, env.env))
+        const launch = adapter.resolveLaunch?.(path, env.platform, env.env)
+        if (!info.executable && !launch?.executable)
+          return { ...result, note: '当前账户无法执行此文件。' }
+        if (launch?.executable && info.readable === false)
+          return { ...result, note: '当前账户无法读取此文件。' }
+        const run = launchQuery(query(launch?.executable ?? path), launch)
         const verification = adapter.verifyCandidate
-          ? await adapter.verifyCandidate(run, source, probeRoot)
+          ? await adapter.verifyCandidate(run, source, probeRoot, launch, path)
           : adapter.parseVersion(await run(['--version']), source)
         if (typeof verification === 'string')
           return { ...result, status: 'ready' as const, version: verification }
         if (verification) return { ...result, ...verification }
       } catch (error) {
         signal?.throwIfAborted()
-        if (error instanceof DomainError && adapter.optional)
+        if (error instanceof DomainError && adapter.optional && !adapter.resolveLaunch)
           return { ...result, note: '可选入口配置不可用，请检查独立数据目录与模型配置。' }
         if (error instanceof DomainError && adapter.resolveLaunch)
           return { ...result, note: error.message }
@@ -355,7 +366,8 @@ async function probe(
       ? (ready('cli') ?? ready('desktop-bundled') ?? candidates[0])
       : mode === 'custom'
         ? candidates[0] // Custom discovery supplies only the explicitly selected path.
-        : ready(mode)
+        : (ready(mode) ??
+          (adapter.id === 'qodercn' ? candidates.find((c) => c.source === mode) : undefined))
   let preferenceError: string | null = null
   if (mode === 'custom' && selected?.status !== 'ready')
     preferenceError = selected?.note ?? '手动指定的路径不存在或未指向可执行文件。'
@@ -373,7 +385,7 @@ async function probe(
     try {
       const launch = adapter.resolveLaunch?.(selected.path, env.platform, env.env)
       catalog = await adapter.probeCatalog(
-        launchQuery(query(selected.path), launch),
+        launchQuery(query(launch?.executable ?? selected.path), launch),
         undefined,
         undefined,
         probeRoot,
@@ -474,7 +486,7 @@ function workspaceHarnesses(harnesses: Harness[], workspace: string, signal?: Ab
       const catalog = await adapter.probeCatalog(
         launchQuery(
           (flags, timeoutMs = 5000, overrides) =>
-            env.run(path, flags, timeoutMs, signal, overrides),
+            env.run(launch?.executable ?? path, flags, timeoutMs, signal, overrides),
           launch
         ),
         workspace,

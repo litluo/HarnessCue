@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { dirname, delimiter, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { parse as toml } from 'smol-toml'
 import { parseDocument } from 'yaml'
+import { qoderConfigRoot } from '../adapters/qodercn.ts'
 import { record } from '../harnesses/models.ts'
 
 const remote = (path: string) => /^[\\/]{2}/.test(path)
@@ -132,6 +133,13 @@ export async function diagnoseClient(client: string, platform = process.platform
   const agy = localJoin(home, '.gemini', 'antigravity')
   const paths: Record<string, string[]> = {
     codex: [localJoin(process.env.CODEX_HOME || localJoin(home, '.codex'), 'config.toml')],
+    qodercn:
+      client === 'qodercn'
+        ? [
+            localJoin(process.cwd(), '.mcp.json'),
+            localJoin(qoderConfigRoot(process.env, platform), 'settings.json')
+          ]
+        : [],
     claude: [
       localJoin(process.cwd(), '.mcp.json'),
       localJoin(process.env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
@@ -182,7 +190,7 @@ export async function diagnoseClient(client: string, platform = process.platform
         if (server && !isDeepStrictEqual(server, entry)) conflict = true
         server ??= record(entry)
       }
-      if (server && client !== 'claude') break
+      if (server && client !== 'claude' && client !== 'qodercn') break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         add('config', 'WARN', '配置不可读、过大或格式错误，请检查客户端配置文件。')
@@ -192,7 +200,9 @@ export async function diagnoseClient(client: string, platform = process.platform
     add(
       'scope',
       'WARN',
-      'Claude 多个作用域的 harnesscue 注册配置冲突，请核对项目 .mcp.json、用户项目配置与用户根配置的参数和权限。'
+      client === 'qodercn'
+        ? 'Qoder CN 的项目 .mcp.json 与用户 settings.json 注册冲突，请核对参数和权限。'
+        : 'Claude 多个作用域的 harnesscue 注册配置冲突，请核对项目 .mcp.json、用户项目配置与用户根配置的参数和权限。'
     )
   const config = server ?? {}
   const args = Array.isArray(config.args) ? config.args : []

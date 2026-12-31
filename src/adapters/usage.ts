@@ -49,7 +49,7 @@ function stepNumber(value: unknown) {
 
 // DSH headless resets its usage accumulator after each step_end. Only sum
 // counters reported by every distinct step of one identified turn.
-function stepTotals(steps: Map<number, TokenUsage | null>) {
+function sumCounters(steps: Map<number, TokenUsage | null> | (TokenUsage | null)[]) {
   const total: TokenUsage = {}
   counter: for (const key of [
     'inputTokens',
@@ -120,10 +120,16 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
         }
         break
       }
+      case 'qodercn':
       case 'claude':
         if (event.type === 'result' || (!event.type && typeof event.subtype === 'string')) {
           final = true
           raw = event.usage
+          if (harness === 'qodercn' && !Object.values(counters(raw) ?? {}).some((n) => n > 0)) {
+            const models = Object.values(fields(event.modelUsage)).map(counters)
+            raw = models.length ? sumCounters(models) : undefined
+            if (!Object.values(counters(raw) ?? {}).some((n) => n > 0)) raw = undefined
+          }
         } else if (event.type === 'assistant' || event.type === 'message_start') {
           const message = fields(event.message)
           observeId = message.id
@@ -201,7 +207,8 @@ export function extractUsage(harness: HarnessId, stdout: string): TokenUsage | n
   // A single turn can fill gaps in a terminal snapshot. Never mix one
   // message's counters into an aggregate covering multiple turns.
   if (canSum && steps.size > 1 && !Object.keys(totals).length)
-    Object.assign(totals, stepTotals(steps))
+    Object.assign(totals, sumCounters(steps))
   const result = multiple || steps.size > 1 ? totals : { ...usage, ...totals }
+  if (harness === 'qodercn' && !Object.values(result).some((n) => n > 0)) return null
   return Object.keys(result).length ? result : null
 }

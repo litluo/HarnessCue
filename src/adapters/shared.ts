@@ -255,7 +255,7 @@ export function matchesMissingSession(
   patterns: RegExp[]
 ) {
   const unrelated =
-    /(?:^|[\s:(])(?:401|403|429)(?:[\s:)]|$)|authenticat|unauthori[sz]ed|forbidden|login required|invalid api key|missing.credential|permission denied|rate.limit|too many requests|quota|\bhooks?\b[^\r\n]*(?:failed|error)|timed? ?out|ECONN|failed to fetch|failed to load configuration/i
+    /(?:^|[\s:(\[])(?:401|403|429)(?:[\s:).,;!\]]|$)|authenticat|unauthori[sz]ed|forbidden|login required|not logged in|invalid api key|missing.credential|permission denied|rate.limit|too many requests|quota|\bhooks?\b[^\r\n]*(?:failed|error)|timed? ?out|ECONN|failed to fetch|failed to load configuration/i
   if (!isNativeSessionId(resumeSessionId) || unrelated.test(diagnostics)) return false
   const ids = patterns.flatMap((pattern) =>
     Array.from(diagnostics.matchAll(pattern), (match) => match.groups?.id)

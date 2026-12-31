@@ -2,6 +2,12 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.4（2026-12-31）
+
+- 新增按需可见（`optional`）国产 Harness **Qoder CN**（`qodercn`）：支持自动探测独立 `qoderclicn` CLI 以及 Qoder CN Desktop 内嵌运行时（含 Windows `install.ini` 自定义安装目录解析、Node.js 解释器启动与 `runtime-info.json` 严格 CN 产品身份校验），未登录时提供可直接执行的 `login` 授权引导命令。
+- Qoder CN 完整支持 `text`、`read`（含 `read_only_dirs`）、`write`（含 `worktree` 隔离）、无痕会话、原生会话续接（含退出码 0 仅初始化失效会话自动单次重建及网络重试失效隔离）、动态模型目录（`--list-models`）与 8 档思考强度（`--reasoning-effort`），并通过 `--strict-mcp-config` 与 `--setting-sources user` 保证防递归与只读隔离。
+- 新增 `--print-config qodercn` 与 `--doctor --client qodercn` 宿主配置与自检支持，并统一强化跨适配器错误状态码否决会话重放的边界检查。
+
 ## 0.2.3（2026-12-31）
 
 - 委派工具（`harness_ask`、`harness_run`、`harness_start`）新增可选参数 `read_only_dirs`（最多 16 个外部只读参考目录），支持 `read` 与 `write` 模式（含 `worktree` 隔离）：Codex、DeepSeek Harness 与 USTC 词元工坊保持 OS 沙箱只读边界（绝不放开 `--add-dir` 写入权限，并校验已有 `writable_roots`、可写临时目录与 Git 公共目录不重叠）；Claude Code 支持 `read` 模式（`--add-dir` 配合 `--safe-mode` 只读工具与前置预检），并在 `write` 模式下显式拒绝以守住只读承诺。目录集合纳入会话复用一致性校验，任务详情脱敏展示。

@@ -21,6 +21,7 @@ import cp, { spawnSync } from 'node:child_process'
 import { parse } from 'yaml'
 import { setup } from './helpers.ts'
 import { env, fixture as worktreeFixture } from './worktree-fixture.ts'
+import { qodercn } from '../src/adapters/qodercn.ts'
 import { tokenworks as tw } from '../src/adapters/tokenworks.ts'
 import { Runner } from '../src/runner/index.ts'
 import { invoke } from '../src/runner/process.ts'
@@ -51,6 +52,8 @@ test('optional missing harness is visible only on explicit queries or custom reg
     env(t, 'HARNESSCUE_ENTRY_' + id, join(root, 'absent'))
   env(t, 'HARNESSCUE_ENTRY_TOKENWORKS', '')
   env(t, 'LOCALAPPDATA', root)
+  env(t, 'HARNESSCUE_ENTRY_QODERCN', '')
+  t.mock.method(qodercn, 'discoverPaths', () => [])
   t.mock.method(tw, 'discoverPaths', () => [])
   const r = new Runner()
   try {
@@ -59,7 +62,7 @@ test('optional missing harness is visible only on explicit queries or custom reg
     assert.ok('harnesses' in list && list.harnesses.length === 5)
     assert.equal((await snapshot(r, {}, signal)).harnesses.length, 5)
     const all = await snapshot(r, { include_all_harnesses: true }, signal)
-    assert.equal(all.harnesses.length, 6)
+    assert.equal(all.harnesses.length, 7)
     assert.equal(all.harnesses.find((h) => h.id === 'tokenworks')?.status, 'missing')
     assert.equal((await snapshot(r, { include_all_harnesses: false }, signal)).harnesses.length, 5)
     assert.match(await monitorSummary(r, signal), /0\/5/)
@@ -75,12 +78,25 @@ test('optional missing harness is visible only on explicit queries or custom reg
       fd = openSync(out, 'w')
     try {
       const child = spawnSync(process.execPath, ['src/cli.ts', '--doctor', '--json'], {
+        env: {
+          ...process.env,
+          HARNESSCUE_ENTRY_QODERCN: join(root, 'absent-qoder'),
+          PATH: root,
+          ProgramFiles: root,
+          LOCALAPPDATA: root,
+          APPDATA: root,
+          HOME: root,
+          USERPROFILE: root,
+          QODER_CONFIG_DIR: join(root, '.qoder-cn')
+        },
         stdio: ['ignore', fd, 'inherit'],
         windowsHide: true,
         timeout: 30000
       })
       assert.equal(child.status, 0)
       const rows = JSON.parse(readFileSync(out, 'utf8')).harnesses
+      // Pin this unrelated optional harness even on machines with /opt or /Applications installs.
+      assert.equal(rows.find((h: { id: string }) => h.id === 'qodercn')?.status, 'missing')
       assert.ok(
         !rows.some(
           (h: { id: string; status: string }) => h.id === 'tokenworks' && h.status === 'missing'
@@ -483,7 +499,7 @@ test('standalone list, scan and doctor refuse temporary profiles in cwd, reposit
   const { path, cwd, other, root } = fixture(t)
   env(t, 'HARNESSCUE_ENTRY_TOKENWORKS', path)
   env(t, 'FIXTURE_TW', 'ready')
-  for (const id of ['CODEX', 'DSH', 'ANTIGRAVITY', 'COPILOT'])
+  for (const id of ['CODEX', 'DSH', 'ANTIGRAVITY', 'COPILOT', 'QODERCN'])
     env(t, 'HARNESSCUE_ENTRY_' + id, join(root, 'missing'))
   process.env.HARNESSCUE_ENTRY_CLAUDE = join(root, 'missing')
   const original = process.cwd()

@@ -168,7 +168,7 @@ function referenceBranches(branch: Schema, writeMode: boolean) {
   const refs = {
     ...plain,
     read_only_dirs,
-    harness: choice('codex', 'claude', 'dsh', 'tokenworks'),
+    harness: choice('codex', 'claude', 'dsh', 'tokenworks', 'qodercn'),
     mode: choice('read')
   }
   return [
@@ -218,7 +218,7 @@ function tool(
     name,
     description: ['harness_ask', 'harness_start', 'harness_run'].includes(name)
       ? description +
-        ' read_only_dirs 为可选外部只读参考目录列表（1–16 个），Codex、DSH 和词元工坊支持 read 和 write（含 worktree），Claude Code 仅支持 read，不支持 text 或无工作区读取能力的入口。 timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。network_timeout_sec 仅限制连续网络中断，默认 300 秒，0 关闭。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
+        ' read_only_dirs 为可选外部只读参考目录列表（1–16 个），Codex、DSH 和词元工坊支持 read 和 write（含 worktree），Claude Code 和 Qoder CN 仅支持 read，不支持 text 或无工作区读取能力的入口。 timeout_sec 默认不限时（省略或传 0 表示不限时，可由主代理按需指定）。network_timeout_sec 仅限制连续网络中断，默认 300 秒，0 关闭。fast 仅 Codex 支持，true 开启快速模式，false 关闭，省略沿用本机配置。'
       : description,
     inputSchema: inputSchema.properties?.fast
       ? {

@@ -371,7 +371,7 @@ for (const version of ['2024-11-05', '2025-03-26'])
           /未声明 MCP Apps UI.*io.modelcontextprotocol.*text\/html;profile=mcp-app.*enable_mcp_apps/
         )
         assert.match(summary, /运行中 1.*排队中 1.*会话 1/)
-        assert.match(summary, /就绪 Harness 6\/6/)
+        assert.match(summary, /就绪 Harness 7\/7/)
         assert.doesNotMatch(summary, /已打开|MOCKSECRET/)
       }
     } finally {

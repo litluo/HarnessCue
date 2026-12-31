@@ -172,11 +172,19 @@ test('reference schemas gate explicit and inferred mode by harness', () => {
   for (const ro of [true, false])
     for (const tool of availableTools(true, ro)) {
       if (!['harness_start', 'harness_ask', 'harness_run'].includes(tool.name)) continue
-      for (const harness of ['codex', 'dsh', 'tokenworks', 'claude', 'copilot', 'antigravity']) {
+      for (const harness of [
+        'codex',
+        'dsh',
+        'tokenworks',
+        'qodercn',
+        'claude',
+        'copilot',
+        'antigravity'
+      ]) {
         const check = (args: object) =>
           valid(tool.inputSchema, { harness, prompt: 'ok', read_only_dirs: ['ref'], ...args })
         const write = ['codex', 'dsh', 'tokenworks'].includes(harness)
-        const read = write || harness === 'claude'
+        const read = write || harness === 'claude' || harness === 'qodercn'
         assert.ok(!check({}))
         assert.ok(!check({ mode: 'text', cwd: '.' }))
         assert.equal(check({ cwd: '.' }), tool.name === 'harness_run' ? write : read)

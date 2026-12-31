@@ -1,12 +1,15 @@
-export const claudeWriteRefsError =
-  'Claude Code 写入模式缺少操作系统级目录写沙箱，无法保证 read_only_dirs 外部参考目录只读。请改用 read 模式，或改用 Codex、DeepSeek Harness 或 USTC 词元工坊。'
+const writeRefsError =
+  ' 写入模式缺少操作系统级目录写沙箱，无法保证 read_only_dirs 外部参考目录只读。请改用 read 模式，或改用 Codex、DeepSeek Harness 或 USTC 词元工坊。'
+export const claudeWriteRefsError = 'Claude Code' + writeRefsError
+export const qoderWriteRefsError = 'Qoder CN' + writeRefsError
 export const harnessNames = {
   codex: 'Codex',
   claude: 'Claude Code',
   copilot: 'GitHub Copilot CLI',
   dsh: 'DeepSeek Harness',
   tokenworks: 'USTC 词元工坊',
-  antigravity: 'Antigravity'
+  antigravity: 'Antigravity',
+  qodercn: 'Qoder CN'
 } as const
 export type HarnessId = keyof typeof harnessNames
 export interface ReasoningOptions {
@@ -124,6 +127,7 @@ export function antigravityEffortVariant(
 
 const effortArguments: Partial<Record<HarnessId, (effort: string) => string[]>> = {
   codex: (effort) => ['-c', 'model_reasoning_effort=' + effort],
+  qodercn: (effort) => ['--reasoning-effort', effort],
   claude: (effort) => ['--effort', effort],
   antigravity: (effort) => ['--effort', effort]
 }

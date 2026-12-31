@@ -101,11 +101,17 @@
 - 委派工具新增可选 `read_only_dirs` 参数，支持在 `read` 与 `write` 模式（含 `worktree` 隔离）下传入额外只读参考目录：Codex、DSH 与 USTC 词元工坊保持 OS 沙箱只读边界（绝不放开 `--add-dir` 写权限），写入前均检查隐式可写临时目录冲突，Codex 还核验各配置层及生效配置中的 `writable_roots`。Claude Code 仅在 `read` 模式下通过 `--add-dir` 配合只读工具白名单开放参考目录，因缺少操作系统级目录写沙箱，拒绝 `write + read_only_dirs`。参考目录纳入只读预检与会话复用一致性校验。
 - 基于一体性独立审阅重构内嵌看板交互与视觉层次：绑定确认弹窗上下文与失败区分、建立轻量视图状态管理、重构「近期活动与思考」显式自动跟随与阅读锚点、支持「本机入口」默认仅展示已扫描入口与一键展开全部已支持 Harness、展示任务外部只读参考目录，并优化窄侧栏/宽屏响应式、双主题对比度与无障碍细节。
 
+### `v0.2.4` 新增国产 Harness：Qoder CN（已完成）
+
+- 新增按需可见（`optional`）的 **Qoder CN**（`qodercn`）适配器，支持独立 `qoderclicn` CLI 与 Qoder CN Desktop 内嵌运行时（含 Windows `install.ini` 自定义安装目录解析、Node.js 解释器启动、`runtime-info.json` 严格 CN 产品身份校验与未登录 `login` 命令引导）。
+- 完整支持 `text`、`read`（含 `read_only_dirs`）、`write`（含 `worktree` 隔离）、无痕会话、原生会话续接（含退出码 0 失效会话重建与网络重试隔离）、动态模型探测与 8 档思考强度，并通过 `--strict-mcp-config` 与 `--setting-sources user` 保持隔离。
+- 新增 `--print-config qodercn` 与 `--doctor --client qodercn` 宿主配置与自检支持。
+
 ## Phase 3 · `v0.3.0` 多 Harness 对话接续与扩展（规划中）
 
 - 规划让多个 Harness 接续已有原生对话，并为 Codex 引入 `thread/fork` 分支能力。写入授权与只读历史查询分开控制。
 
-- 后续 `0.2.x` 小版本按需逐个扩展国产 AI 编程工具（如 Qoder CN / Qoder、Kimi CLI、CodeBuddy CLI、Trae 等，统一采用按需可见策略）。
+- 后续 `0.2.x` 小版本按需逐个扩展国产与社区 AI 编程工具（如 Qoder 国际版、Kimi CLI、CodeBuddy CLI、Trae 等，统一采用按需可见策略）。
 - 评估历史任务清理、调用统计与真实 CLI 版本兼容矩阵。
 - 按实际使用反馈决定是否增加可选 `Streamable HTTP` 传输。
 - 完善跨平台（Windows / macOS / Linux）验证与 `npx` / npm 包发布流程。

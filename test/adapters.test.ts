@@ -73,6 +73,7 @@ for (const a of harnessAdapters)
         case 'codex':
           assert.ok(flags.includes('mcp_servers={}'))
           break
+        case 'qodercn':
         case 'claude':
           assert.ok(flags.includes('--strict-mcp-config'))
           break
@@ -101,7 +102,8 @@ for (const a of harnessAdapters)
       assert.equal(extractUsage(a.id, 'plain'), null)
       return
     }
-    const [session, thinking, usage, stderr] = samples[a.id === 'tokenworks' ? 'dsh' : a.id]
+    const [session, thinking, usage, stderr] =
+      samples[a.id === 'tokenworks' ? 'dsh' : a.id === 'qodercn' ? 'claude' : a.id]
     const stdout = [session, thinking, usage].map((row) => JSON.stringify(row)).join('\n')
     const failure = { code: 1, stdout: '', stderr }
     assert.equal(a.extractSessionId!({ code: 0, stdout, stderr: '' }), 'abc')

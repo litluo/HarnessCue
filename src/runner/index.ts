@@ -13,7 +13,7 @@ import { boundedTasks, safeTask } from '../storage/tasks.ts'
 import { bounded, sanitizeActivityText } from '../adapters/redaction.ts'
 import { visibleHarness, harnessInventory } from '../harnesses/index.ts'
 import { isEffortId, isModelId } from '../harnesses/models.ts'
-import { claudeWriteRefsError, type HarnessId } from '../contracts/agents.ts'
+import { qoderWriteRefsError, claudeWriteRefsError, type HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
 import type { Task, Start, Inputs, SessionFilter, WorktreeResult } from '../contracts/tools.ts'
 import { Storage, replyPage, promptPreview } from '../storage/index.ts'
@@ -170,6 +170,7 @@ export class Runner {
         throw new DomainError('read_only_dirs 仅支持 read 或 write 模式，不支持 text 模式。')
       if (!capabilities.supportsWorkspaceRead)
         throw new DomainError(harness + ' 不支持工作区读取，无法使用 read_only_dirs。')
+      if (mode === 'write' && harness === 'qodercn') throw new DomainError(qoderWriteRefsError)
       if (mode === 'write' && harness === 'claude') throw new DomainError(claudeWriteRefsError)
       const dirs = input.read_only_dirs
       if (!Array.isArray(dirs) || !dirs.length || dirs.length > 16)

@@ -70,6 +70,7 @@ test('real CLI prints all snippets, help, machine JSON and errors on invalid tar
           HOME: dir,
           USERPROFILE: dir,
           COPILOT_HOME: dir,
+          QODER_CONFIG_DIR: dir,
           CLAUDE_CONFIG_DIR: dir
         },
         stdio: ['ignore', ...fds],
@@ -89,12 +90,20 @@ test('real CLI prints all snippets, help, machine JSON and errors on invalid tar
   const result = run('--print-config', 'all', '--json')
   assert.equal(result.status, 0, result.err)
   const config = JSON.parse(result.out)
-  assert.deepEqual(Object.keys(config).sort(), ['antigravity', 'claude', 'codex', 'copilot', 'dsh'])
+  assert.deepEqual(Object.keys(config).sort(), [
+    'antigravity',
+    'claude',
+    'codex',
+    'copilot',
+    'dsh',
+    'qodercn'
+  ])
   assert.deepEqual(JSON.parse(config.claude.files['.mcp.json']).mcpServers.harnesscue.args, [
     resolve('src/cli.ts')
   ])
   for (const [client, subdir, file] of [
     ['claude', '', '.claude.json'],
+    ['qodercn', '', 'settings.json'],
     ['antigravity', '.gemini/antigravity', 'mcp_config.json'],
     ['copilot', '', 'mcp-config.json'],
     ['dsh', 'profiles/desktop', 'cordis.patch.yml']
@@ -108,6 +117,13 @@ test('real CLI prints all snippets, help, machine JSON and errors on invalid tar
     assert.match(result.out, /\[WARN\] readOnly/)
     assert.doesNotMatch(result.out, /\[FAIL\]/)
   }
+  const qoder = JSON.parse(run('--print-config', 'qodercn', '--read-only', '--json').out).qodercn
+  writeFileSync(join(dir, 'settings.json'), qoder.files['settings.json'])
+  assert.match(run('--doctor', '--client', 'qodercn').out, /\[PASS\] readOnly/)
+  rmSync(join(dir, 'settings.json'))
+  writeFileSync(join(dir, '.mcp.json'), qoder.files['.mcp.json'])
+  assert.match(run('--doctor', '--client', 'qodercn').out, /\[PASS\] registration/)
+  rmSync(join(dir, '.mcp.json'))
   const dsh = join(dir, 'profiles/desktop/cordis.patch.yml')
   writeFileSync(dsh, '- secret: !unknown MOCK_SECRET_DO_NOT_PRINT')
   for (const flags of [[], ['--json']]) {

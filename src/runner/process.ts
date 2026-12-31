@@ -13,6 +13,7 @@ import { streamMask, createPrivateKeyMasker, type ActivityInput } from '../adapt
 import { executableCommand, stopTree } from '../adapters/shared.ts'
 import { DomainError } from '../adapters/utils.ts'
 import type {
+  Launch,
   ExecutionObservers,
   HarnessAdapter,
   PreparedCall,
@@ -139,9 +140,13 @@ export function invoke(
   onLaunch?: () => void,
   pulse?: () => void,
   stdinReady?: PreparedCall['stdinReady'],
-  observers: ExecutionObservers = {}
+  observers: ExecutionObservers = {},
+  launch?: Launch | null
 ) {
-  const { command, args, script } = executableCommand(path, flags)
+  const { command, args, script } = executableCommand(launch?.executable ?? path, [
+    ...(launch?.prefixFlags ?? []),
+    ...flags
+  ])
   return new Promise<InvocationResult>((resolve, reject) => {
     if (signal.aborted) return reject(new DomainError('调用已取消。'))
     const child = spawn(command, args, {

@@ -90,8 +90,9 @@ node src/cli.ts --doctor && node src/cli.ts --print-config codex
 | [Google Antigravity](https://antigravity.google/) · `antigravity` | 独立 agy CLI | 隔离文本 | 支持 | 支持 |
 | [GitHub Copilot CLI](https://github.com/github/copilot-cli) · `copilot` | 独立 CLI | 隔离文本 | 暂不支持 | 暂不支持 |
 | USTC 词元工坊 · `tokenworks` | Windows / macOS Desktop，可选 | 目录或文本 | 支持 | 支持 |
+| [Qoder CN](https://qoder.cn/) · `qodercn` | 独立 `qoderclicn` CLI、Desktop 内置运行时，可选 | 目录或文本 | 支持 | 支持 |
 
-USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` 传入 `{"harness":"tokenworks","refresh":true}` 单独排查。详见[入口扫描范围](docs/guide/user-guide.md#入口扫描范围)。
+USTC 词元工坊与 Qoder CN 未安装且未配置时默认隐藏，可在看板点「显示全部支持的 Harness」或向 `harness_list` 传入 `{"harness":"qodercn","refresh":true}` 单独排查。详见[入口扫描范围](docs/guide/user-guide.md#入口扫描范围)。
 
 ## MCP 工具与调用模式
 
@@ -114,7 +115,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 
 `harness_ask` 和 `harness_start` 省略 `mode` 时，无 `cwd` 默认 `text`，有 `cwd` 默认 `read`。隐式只读允许降级，检查 `effective_mode` 和 `degraded`，或传 `allow_fallback: false` 禁止降级。
 
-写入默认 `inplace`，直接修改调用目录。指定 `isolation: "worktree"` 时从 HEAD 创建独立工作树，不带入主仓未提交的改动。需要参考项目外资料时，可在 `read` 或 `write` 模式下传入 `read_only_dirs`（最多 16 个外部只读参考目录，兼容 `worktree`；Claude Code 仅 `read` 模式支持，详见[外部只读参考目录](docs/guide/user-guide.md#外部只读参考目录)）。Codex 支持通过 `fast` 选择[快速模式](docs/guide/user-guide.md#codex-快速模式)。
+写入默认 `inplace`，直接修改调用目录。指定 `isolation: "worktree"` 时从 HEAD 创建独立工作树，不带入主仓未提交的改动。需要参考项目外资料时，可在 `read` 或 `write` 模式下传入 `read_only_dirs`（最多 16 个外部只读参考目录，兼容 `worktree`；Claude Code 与 Qoder CN 仅 `read` 模式支持，详见[外部只读参考目录](docs/guide/user-guide.md#外部只读参考目录)）。Codex 支持通过 `fast` 选择[快速模式](docs/guide/user-guide.md#codex-快速模式)。
 
 `--read-only` 隐藏 `harness_run` 和 `harness_worktrees`，禁止异步写入和重置会话。看板刷新还需放行 App 私有工具 `harness_app_snapshot`。
 
@@ -157,7 +158,7 @@ USTC 词元工坊未安装且未配置时默认隐藏。可向 `harness_list` �
 
 ## 后续支持目标
 
-正在评估适配 Qoder、OpenCode、Kimi CLI、Trae 和 Gemini CLI。`v0.3` 方向包括 `npx` 一键分发、历史任务清理、调用统计和真实 CLI 版本兼容矩阵。见[演进规划](docs/development/roadmap.md)。
+正在评估适配 Qoder 国际版、OpenCode、Kimi CLI、CodeBuddy CLI、Trae 和 Gemini CLI。`v0.3` 方向包括 `npx` 一键分发、历史任务清理、调用统计和真实 CLI 版本兼容矩阵。见[演进规划](docs/development/roadmap.md)。
 
 ## 文档导航与协议
 

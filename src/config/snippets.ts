@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
 import { availableTools } from '../mcp/schema.ts'
 import { appVersion } from '../contracts/tools.ts'
-type ClientId = 'codex' | 'claude' | 'antigravity' | 'dsh' | 'copilot'
+type ClientId = 'qodercn' | 'codex' | 'claude' | 'antigravity' | 'dsh' | 'copilot'
 
 type Snippet = { instructions: string; files: Record<string, string>; command?: string }
 const json = (object: unknown) => JSON.stringify(object, null, 2)
@@ -46,6 +46,11 @@ export function snippets(
               json(availableTools(true, true).map((t) => t.name))
             : '')
       }
+    },
+    qodercn: {
+      instructions:
+        '二选一：合并到用户级 QODER_CONFIG_DIR/settings.json（默认 ~/.qoder-cn/settings.json）或项目根目录 .mcp.json。',
+      files: { 'settings.json': servers, '.mcp.json': servers }
     },
     claude: {
       instructions:
@@ -101,7 +106,7 @@ export function printConfig(args: string[]) {
     (target !== 'all' && !Object.hasOwn(config, target))
   )
     throw new Error(
-      '用法：--print-config [antigravity|codex|claude|dsh|copilot|all] [--read-only] [--json]'
+      '用法：--print-config [antigravity|codex|claude|dsh|copilot|qodercn|all] [--read-only] [--json]'
     )
   const entries = Object.entries(config).filter(([id]) => target === 'all' || id === target)
   if (args.includes('--json')) return json(Object.fromEntries(entries))

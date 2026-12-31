@@ -56,6 +56,7 @@ Windows 出现 `EPERM` 时，对照本机终端与宿主内的 `--doctor` 结果
 | `antigravity` | 公共目录中的独立 `agy` CLI，Windows 另查 `%LOCALAPPDATA%/agy/bin`。桌面 GUI 不作为无头 CLI 使用。 |
 | `copilot` | 公共目录中的 `copilot`，Windows 另查 `%LOCALAPPDATA%/GitHubCopilotCLI`，排除 VS Code 引导器。 |
 | `tokenworks` | Windows 查 `%LOCALAPPDATA%/Programs/tokenworks-desktop/resources/runtime/cli/bin/dsh.cmd`。macOS 在 `/Applications` 依次查 USTC TokenWorks、词元工坊、TokenWorks 三种应用名下的 `Contents/Resources/runtime/cli/bin/dsh`。不扫描 PATH 上的裸 `dsh`。 |
+| `qodercn` | 公共目录与 `~/.qoder-cn/bin` 中的独立 `qoderclicn` CLI；回退扫描 Qoder CN Desktop 内嵌运行时（Windows 读取 `%LOCALAPPDATA%/Qoder CN/Qoder CN Launcher/install.ini` 的 `installDir` 及默认安装目录，macOS 查 `/Applications/Qoder CN.app`，Linux 查 `/opt/Qoder CN`）。桌面端登录态不直接共享给 CLI，首次使用按 `--doctor` 提示运行 `login` 命令授权。 |
 
 ### DSH Desktop 与数据目录
 
@@ -89,7 +90,7 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 
 长回复请用 `harness_status` 单查，例如 `{"task_id":"实际ID","reply_offset":0,"reply_length":16384}`。偏移范围为 0 至 100000000，长度范围为 1 至 131072，默认分别为 0 和 16384。传入任一分页参数后，任务返回 `reply_offset`、`reply_total_chars` 和 `reply_has_more`。偏移按脱敏后的 Unicode 码点计数。响应受 512 KiB 限制，下一次偏移应加上实际收到的字符数（JavaScript 用 `Array.from(reply).length`）。若 `reply_has_more` 为假即可停止。批量和列表查询不能分页读取回复。
 
-目标 ID 为 `codex`、`claude`、`dsh`、`antigravity`、`copilot` 和可选的 `tokenworks`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
+目标 ID 为 `codex`、`claude`、`dsh`、`antigravity`、`copilot` 及可选的 `tokenworks`、`qodercn`。Copilot 作为被调入口时拒绝写入。仅当本机 Copilot CLI 探测到 `--effort` 或 `--reasoning-effort` 及可用档位时，才能显式传入 `effort`。请从 `harness_list` 返回的 `cliEfforts` 中选择，未探测到档位时省略该参数。省略 `timeout_sec` 或传 0 表示不限时。
 
 ### 外部只读参考目录
 
@@ -107,7 +108,7 @@ HarnessCue 为这个 Electron 子进程设置 `ELECTRON_RUN_AS_NODE=1`，把 `re
 
 - **权限与安全边界**：
   - **Codex、DeepSeek Harness 与 USTC 词元工坊**同时支持 `read` 与 `write`（含 `worktree`）。HarnessCue 不会把 `read_only_dirs` 传给底层 `--add-dir` 或 `writableRoots`，保持 OS 沙箱仅允许写入主工作区；执行前还会核对 Codex 已有的 `sandbox_workspace_write.writable_roots`、生效临时目录以及 `worktree` 的主仓、工作树和 Git 公共目录均不与只读参考目录重叠。
-  - **Claude Code** 仅支持 `read` 模式（通过 `--add-dir` 配合 `--safe-mode` 与只读工具集，并将配置目录预检覆盖到全部参考目录）。由于写入模式缺少操作系统级目录写沙箱，Claude `write + read_only_dirs` 会被显式拒绝。
+  - **Claude Code 与 Qoder CN** 仅支持 `read` 模式（通过 `--add-dir` 配合只读工具白名单，并将配置目录预检覆盖到全部参考目录）。由于写入模式缺少操作系统级目录写沙箱，两者在 `write + read_only_dirs` 下会被显式拒绝。
 - **提示词与会话复用**：HarnessCue 会在发给底层子代理的提示词前附加只读参考目录边界声明（不污染任务快照和看板中的「派发提示词」）。同一 `session_key` 增减或变更 `read_only_dirs` 时会自动开启新会话，避免沿用旧目录范围。
 
 ### Codex 快速模式
@@ -260,6 +261,7 @@ Git 状态有未提交改动、未跟踪文件或 HEAD 与基线不一致时，`
 | --- | --- |
 | `HARNESSCUE_ENTRY_<ID>` | 指定入口绝对路径，例如 `HARNESSCUE_ENTRY_CODEX`、`HARNESSCUE_ENTRY_ANTIGRAVITY`。 |
 | `DSH_HOME` | 指定原版 DSH 数据目录，优先于[桌面端默认路径](#dsh-desktop-与数据目录)。 |
+| `QODER_CONFIG_DIR` | 指定 Qoder CN 配置目录（须为绝对路径），默认 `~/.qoder-cn`。 |
 | `HARNESSCUE_DATA_DIR` | 数据目录。Windows 默认 `%LOCALAPPDATA%/HarnessCue`，其他平台默认 `~/.local/share/harnesscue`。 |
 | `HARNESSCUE_DB_PATH` | 指定 SQLite 文件，优先于数据目录。默认文件名为 `state.sqlite`，测试可用 `:memory:`。 |
 | `HARNESSCUE_NATIVE_THREADS` | `off`（默认）或 `read`，见[只读查询 Codex 原生会话](#只读查询-codex-原生会话)。 |

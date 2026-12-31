@@ -58,7 +58,7 @@ export type CallProbe = (
 ) => Promise<void>
 export type SessionIdentity = { fast?: boolean; model: string | null; effort: string | null }
 type ModelOptions = SessionIdentity
-export type Launch = { prefixFlags: string[]; env?: NodeJS.ProcessEnv }
+export type Launch = { executable?: string; prefixFlags: string[]; env?: NodeJS.ProcessEnv }
 export type CallOptions = ModelOptions & {
   childEnv?: NodeJS.ProcessEnv
   readOnlyDirs?: string[]
@@ -105,7 +105,9 @@ export interface HarnessAdapter {
   verifyCandidate?(
     run: ProbeQuery,
     source: HarnessEntrySource,
-    probeRoot?: string
+    probeRoot?: string,
+    launch?: Launch | null,
+    candidatePath?: string
   ): Promise<string | null | { version: string; note: string }>
   probeCatalog(
     query: ProbeQuery,

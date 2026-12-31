@@ -21,11 +21,10 @@ import { resolveEphemeral, childEnvironment } from './environment.ts'
 import { redact } from '../adapters/redaction.ts'
 import { invoke } from './process.ts'
 
-// Only startup diagnostics may be replayed. Unknown events, plain output and a
-// successful exit without an explicit structured error are ambiguous.
-function rejectedBeforeTurn(result: InvocationResult) {
+// Qoder can exit zero after init on a stale handle. The adapter must also match the exact ID.
+function rejectedBeforeTurn(result: InvocationResult, allowInitOnly: boolean) {
   if (result.code === null) return false
-  let failed = result.code !== 0
+  let failed = result.code !== 0 || allowInitOnly
   for (const line of result.stdout.split(/\r?\n/)) {
     if (!line.trim()) continue
     const event = activityObject(line)
@@ -77,6 +76,7 @@ export type Turn = ExecutionObservers & {
   workspace?: string
   launched?: boolean
   lease?: Lease
+  invalidatedSession?: string
   next?: Session | null
   beforeWrite?: () => void
   blockWrite?: (warning: string, pid: number | undefined) => void
@@ -160,7 +160,7 @@ async function invokeTurn(
   }
   const probe: CallProbe = async (flags, cwd, interaction) => {
     await runProbeProcess(
-      path,
+      launch?.executable ?? path,
       [...(launch?.prefixFlags ?? []), ...flags],
       15000,
       process.platform,
@@ -228,13 +228,14 @@ async function invokeTurn(
     preflight()
     const identity =
       call.sessionIdentity ??
-      ((key || effort) && adapter.resolveSessionIdentity
+      ((key || effort || harness === 'qodercn') && adapter.resolveSessionIdentity
         ? await adapter.resolveSessionIdentity({ ...options, workspace: cwd })
         : { model: model ?? catalog.configuredModel, effort })
     // Claude and Antigravity validate the live provider and model in their resolvers.
     if (harness !== 'claude' && harness !== 'antigravity')
       validateEffort(catalog, identity.model ?? model, effort)
-    task.model = identity.model ?? model ?? catalog.configuredModel
+    task.model =
+      harness === 'qodercn' ? identity.model : (identity.model ?? model ?? catalog.configuredModel)
     task.effort =
       identity.effort ??
       effort ??
@@ -250,7 +251,12 @@ async function invokeTurn(
       requestedEffort: effort,
       ...identity
     }
-    const previous = first ? turn.lease?.previous : undefined
+    const previous =
+      first &&
+      (!turn.invalidatedSession ||
+        turn.lease?.previous?.nativeSessionId !== turn.invalidatedSession)
+        ? turn.lease?.previous
+        : undefined
     const sameRequest =
       previous &&
       JSON.stringify(previous.readOnlyDirs ?? []) === JSON.stringify(readOnlyDirs ?? []) &&
@@ -329,7 +335,7 @@ async function invokeTurn(
     if (mode === 'write') turn.beforeWrite?.()
     const result = await invoke(
       path,
-      [...(launch?.prefixFlags ?? []), ...flags],
+      flags,
       prompt,
       cwd,
       signal,
@@ -342,7 +348,8 @@ async function invokeTurn(
       },
       turn.pulse,
       call.stdinReady,
-      turn
+      turn,
+      launch
     ).finally(turn.stopIdle)
     signal.throwIfAborted()
     task.usage = extractUsage(harness, result.stdout)
@@ -353,11 +360,12 @@ async function invokeTurn(
     } catch (error) {
       if (
         !resume ||
-        !rejectedBeforeTurn(result) ||
+        !rejectedBeforeTurn(result, harness === 'qodercn') ||
         !adapter.isMissingSessionError?.(result, resume)
       )
         throw error
       turn.next = null
+      turn.invalidatedSession = resume
       // No CLI transcript proves that arbitrary writes have not already happened.
       if (mode === 'write')
         throw new DomainError('写入会话已失效，无法确认是否产生副作用，未自动重试。')

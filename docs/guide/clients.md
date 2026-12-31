@@ -4,7 +4,7 @@
 > 状态：有效
 > 维护人：litluo
 > 创建：2026-12-30
-> 更新：2026-12-30
+> 更新：2026-12-31
 > 关联：[文档导航](../README.md)、[使用指南](user-guide.md)
 > 工作状态：已审阅
 
@@ -100,6 +100,16 @@ node src/cli.ts --doctor --client copilot
 将 `mcpServers.harnesscue` 合入 `~/.copilot/mcp-config.json`，设置了 `COPILOT_HOME` 时使用该目录下的 `mcp-config.json`。保留 `type: "local"` 和模板中的启动参数。模板的 `tools: ["*"]` 放行服务提供的全部工具，可按需改为上文的只读白名单。
 
 Copilot CLI 作为宿主时可以调用其他入口。Copilot 作为被委派目标时目前只支持隔离文本。参见 [Copilot CLI 配置目录](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference)。
+
+## Qoder CN
+
+```sh
+node src/cli.ts --print-config qodercn
+node src/cli.ts --print-config qodercn --read-only
+node src/cli.ts --doctor --client qodercn
+```
+
+将生成的 `mcpServers.harnesscue` 合入 `$QODER_CONFIG_DIR/settings.json`（默认 `~/.qoder-cn/settings.json`，`QODER_CONFIG_DIR` 须为绝对路径），或合入项目根目录 `.mcp.json`。被委派使用时，若桌面端与 CLI 登录态分离，按 `node src/cli.ts --doctor` 输出的提示在终端运行一次 `login` 授权即可。
 
 ## 五阶段生效验证
 
