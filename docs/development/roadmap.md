@@ -107,6 +107,11 @@
 - 完整支持 `text`、`read`（含 `read_only_dirs`）、`write`（含 `worktree` 隔离）、无痕会话、原生会话续接（含退出码 0 失效会话重建与网络重试隔离）、动态模型探测与 8 档思考强度，并通过 `--strict-mcp-config` 与 `--setting-sources user` 保持隔离。
 - 新增 `--print-config qodercn` 与 `--doctor --client qodercn` 宿主配置与自检支持。
 
+### `v0.2.5` DSH 多 Profile 模型合并修复与单入口模型重扫（已完成）
+
+- 修复 DSH `providerRoutes()` 按 `web → desktop → headless` 合并同名 provider 时整对象覆盖导致自定义 `models` 丢失的问题，改为字段级合并并封堵无效 `baseURL` / `reasoningEfforts` 被后层局部配置洗白的安全边界，扫描与执行下发 `--patch` 同步生效。
+- 私有快照工具 `harness_app_snapshot` 新增单入口刷新参数 `refresh_harness`，看板「Harness 与模型」顶部文案明确为「全部重新扫描」，并在每个已发现入口卡片内提供独立的「重新扫描模型」按钮。
+
 ## Phase 3 · `v0.3.0` 多 Harness 对话接续与扩展（规划中）
 
 - 规划让多个 Harness 接续已有原生对话，并为 Codex 引入 `thread/fork` 分支能力。写入授权与只读历史查询分开控制。

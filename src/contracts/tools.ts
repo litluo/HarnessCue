@@ -187,6 +187,7 @@ export interface Inputs {
   harness_app_snapshot: {
     harness_order?: HarnessId[]
     include_all_harnesses?: boolean
+    refresh_harness?: HarnessId
     refresh_harnesses?: boolean
     task_id?: string
     limit?: number

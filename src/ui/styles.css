@@ -484,3 +484,21 @@ dialog::backdrop {
 .task .sub {
   margin-top: 2px;
 }
+
+.model-actions {
+  margin: 12px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.inventory-scan {
+  min-height: 28px;
+  color: var(--accent);
+}
+.model-actions .inventory-scan {
+  font-size: 12px;
+  min-width: 100px;
+}
+
+#notice[data-success="true"] {
+  color: var(--ok);
+}

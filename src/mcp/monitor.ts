@@ -140,7 +140,8 @@ export async function snapshot(
   const inventory = await r.list(
     { refresh: args.refresh_harnesses },
     signal,
-    args.include_all_harnesses
+    args.include_all_harnesses,
+    args.refresh_harness
   )
   signal.throwIfAborted()
   const recent = await r.waitForTasks({ limit: args.limit ?? 30 }, signal)

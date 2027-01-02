@@ -11,7 +11,7 @@ import {
   type MonitorTab,
   type Snapshot
 } from '../contracts/tools.ts'
-import { harnessNames } from '../contracts/agents.ts'
+import { harnessNames, type HarnessId } from '../contracts/agents.ts'
 import { treeRisk, active, harnesses, sessions, tasks } from './views.ts'
 
 const app = new App({ name: 'HarnessCue Monitor', version: appVersion })
@@ -38,6 +38,7 @@ const state = {
   pendingTaskId: undefined as string | undefined,
   renderedTab: tab as MonitorTab,
   all: false,
+  scanning: undefined as string | undefined,
   following: true,
   anchor: undefined as { seq: string; offset: number } | undefined,
   focus: new Map<MonitorTab, string>(),
@@ -97,7 +98,7 @@ function outcome(kind?: typeof operationState, text = '') {
   operationText.className = kind === 'success' ? 'succeeded' : 'failed'
 }
 document.querySelector<HTMLButtonElement>('#dismiss-operation')!.onclick = () => outcome()
-function message(text = '') {
+function message(text = '', success = false) {
   const version = mismatchedVersion()
   let warning = ''
   if (version) {
@@ -110,12 +111,38 @@ function message(text = '') {
           : '请在宿主中重载 MCP 服务或重新打开看板。'
     warning = `当前看板版本（${appVersion}）与后台 MCP 服务版本（${version}）不一致，${advice}`
   }
+  notice.dataset.success = String(success && !warning)
   const next = [text, warning].filter(Boolean).join(' ')
   if (notice.textContent !== next) notice.textContent = next
   if (notice.hidden !== !next) notice.hidden = !next
 }
 function fail(error: unknown) {
   message(error instanceof Error ? error.message : '请求失败，请手动刷新。')
+}
+function scanControls() {
+  if (tab !== 'harnesses') return
+  const locked = busy || !!state.scanning || stopped || !connected
+  for (const button of view.querySelectorAll<HTMLButtonElement>('button')) {
+    const id = button.dataset.id
+    if (button.dataset.edge !== undefined) {
+      button.disabled = locked || button.dataset.edge === 'true'
+      continue
+    }
+    if (button.textContent === '恢复默认顺序') {
+      button.disabled = locked
+      continue
+    }
+    if (!id || !(id.endsWith('-rescan') || id.startsWith('inventory-'))) continue
+    button.disabled = locked
+    if (id === 'inventory-toggle') continue
+    const label =
+      id === state.scanning
+        ? '扫描中…'
+        : id === 'inventory-rescan-all'
+          ? '全部重新扫描'
+          : '重新扫描模型'
+    if (button.textContent !== label) button.textContent = label
+  }
 }
 function schedule() {
   clearTimeout(timer)
@@ -143,6 +170,8 @@ function schedule() {
     ' · 连续失败 ' +
     failures +
     ' 次'
+  auto.disabled = !!state.scanning
+  scanControls()
   refreshButton.disabled = !connected || busy || stopped
   if (enabled && !busy) timer = window.setTimeout(() => void refresh(undefined, {}, true), interval)
 }
@@ -363,7 +392,8 @@ function render() {
       : tab === 'harnesses'
         ? harnesses(
             data,
-            () => void refresh('scan'),
+            (id) =>
+              void refresh('scan', id ? { refresh_harness: id } : { refresh_harnesses: true }),
             (harness_order) => void refresh(undefined, { harness_order }),
             state.all,
             () => {
@@ -397,6 +427,7 @@ function render() {
       if (key(node) === focus) node.focus({ preventScroll: true })
     }
   followTimeline()
+  scanControls()
 }
 function accept(value: unknown, all = state.all) {
   const result = value as Snapshot | undefined
@@ -436,6 +467,10 @@ async function refresh(
   const current = revision
   if (!automatic) message()
   let completed = false
+  const target = args.refresh_harness as HarnessId | undefined
+  const scanId =
+    action === 'scan' ? (target ? target + '-rescan' : 'inventory-rescan-all') : undefined
+  state.scanning = scanId
   busy = true
   schedule()
   try {
@@ -448,27 +483,38 @@ async function refresh(
     const requestedId = state.selectedTaskId
     state.pendingTaskId = undefined
     const snapshot = await call('harness_app_snapshot', {
-      ...(!action ? args : {}),
+      ...(!action || action === 'scan' ? args : {}),
       ...(requestAll ? { include_all_harnesses: true } : {}),
-      ...(requestedId ? { task_id: requestedId } : {}),
-      ...(action === 'scan' ? { refresh_harnesses: true } : {})
+      ...(requestedId ? { task_id: requestedId } : {})
     })
       .catch((error) => {
+        const code =
+          typeof (error as { code?: unknown } | null)?.code === 'number'
+            ? (error as { code: number }).code
+            : undefined
         const reason = error instanceof Error ? error.message : String(error)
-        if (
-          requestAll &&
-          /\b(?:unsupported|unknown|unexpected|unrecognized|invalid)\s+(?:parameter|property|argument|field)\b[^\n]*\binclude_all_harnesses\b|\binclude_all_harnesses\b[^\n]*\b(?:unsupported|not supported|unknown|unexpected|unrecognized|invalid)\b/i.test(
+        const field = target ? 'refresh_harness' : requestAll ? 'include_all_harnesses' : undefined
+        const legacyAllowed = code === undefined || code === -32602
+        const serverOrTransport =
+          /-32603|-320\d\d|\bhttp(?:\/\d+(?:\.\d+)?|\s+error)?\s+5\d\d\b|service unavailable|bad gateway|gateway timeout|internal (?:server )?error|server busy|服务端内部|服务器内部|内部错误|timed out|timeout|超时|sqlite|EACCES|EPERM|EIO|连接|connect|offline|io\.modelcontextprotocol|MCP Apps|未声明|能力|does not support|serverTools|capabilit|network|ECONN|ETIMEDOUT|storage|database|disk|存储|数据库|磁盘/i.test(
             reason
           )
-        )
-          throw new Error('后台不支持显示全部入口，请重载 MCP 服务。')
-        if (
-          /timed out|timeout|超时|sqlite|EACCES|EPERM|EIO|连接|connect|offline|io\.modelcontextprotocol|MCP Apps|未声明|能力|不支持|does not support|unsupported|serverTools|capabilit|network|ECONN|ETIMEDOUT|storage|database|disk|存储|数据库|磁盘/i.test(
-            reason
+        const named =
+          legacyAllowed &&
+          !serverOrTransport &&
+          field &&
+          new RegExp(
+            String.raw`\b(?:unsupported|unknown|unexpected|unrecognized|invalid|additional)\s+(?:parameter|property|argument|field)\b[\s:"'\x60]*\b${field}\b|\b${field}\b[\s:"'\x60]*(?:is\s+)?\b(?:unsupported|not supported|unknown|unexpected|unrecognized|invalid|not allowed)\b`,
+            'i'
+          ).test(reason)
+        if (named)
+          throw new Error(
+            target
+              ? '后台不支持单入口重新扫描，请重载 MCP 服务或点击全部重新扫描。'
+              : '后台不支持显示全部入口，请重载 MCP 服务。'
           )
-        )
-          throw error
         if (
+          !serverOrTransport &&
           /授权|权限|已禁用|白名单|denied|disabled|not allowed|not authori[sz]ed|unauthori[sz]ed|forbidden|allowlist|whitelist|permission|authentication/i.test(
             reason
           )
@@ -476,13 +522,18 @@ async function refresh(
           throw new Error(
             '当前宿主未授权 harness_app_snapshot，请将该工具加入 MCP 白名单并重载服务。'
           )
-        if (
-          requestAll &&
-          /(?:^|(?:-32602|:)\s*)invalid params[.!]?\s*$|\binvalid (?:tool )?arguments\b|\bunknown (?:property|parameter|argument|field)\b|\bunrecognized key\b|additionalProperties|参数(?:无效|非法|未知|不合法)|(?:无效|未知|非法)(?:的)?参数/i.test(
+        if (!legacyAllowed || serverOrTransport) throw error
+        const schemaError =
+          !/unsupported|不支持/i.test(reason) &&
+          /(?:^|(?:-32602|:)\s*)invalid (?:params|(?:tool )?arguments)[.!]?\s*$|(?:^|:\s*)(?:参数(?:无效|非法|未知|不合法)|(?:无效|未知|非法)(?:的)?参数)[。.!！]?\s*$/i.test(
             reason
           )
-        )
-          throw new Error('后台不支持显示全部入口，请重载 MCP 服务。')
+        if (field && schemaError)
+          throw new Error(
+            target
+              ? '后台不支持单入口重新扫描，请重载 MCP 服务或点击全部重新扫描。'
+              : '后台不支持显示全部入口，请重载 MCP 服务。'
+          )
         throw error
       })
       .finally(() => {
@@ -492,6 +543,24 @@ async function refresh(
     if (!stopped && current === revision) {
       if (automatic && window.getSelection?.()?.toString()) return
       accept(snapshot, requestAll)
+      if (action === 'scan') {
+        if (target) {
+          const entry = data?.harnesses.find((h) => h.id === target)
+          outcome(
+            entry?.status === 'ready' ? 'success' : 'failed',
+            harnessNames[target] +
+              (entry?.status === 'ready'
+                ? entry.truncated
+                  ? ' 模型扫描完成，已展示 ' + entry.models.length + ' 个模型（目录已截断）。'
+                  : ' 模型扫描完成，共 ' + entry.models.length + ' 个模型。'
+                : ' 模型扫描未就绪，' + (entry?.note || '请检查本机入口。'))
+          )
+        } else {
+          const found = data?.harnesses.filter((h) => h.status !== 'missing').length ?? 0
+          const ready = data?.harnesses.filter((h) => h.status === 'ready').length ?? 0
+          outcome('success', '全部入口扫描完成，已发现 ' + found + ' 个，就绪 ' + ready + ' 个。')
+        }
+      }
     }
   } catch (error) {
     if (current === revision && !stopped) {
@@ -500,11 +569,35 @@ async function refresh(
       } else {
         failures++
         if (completed) outcome('stale', '操作已完成，但状态刷新失败，请点击刷新重试。')
-        fail(error)
+        if (action === 'scan') {
+          const detail = error instanceof Error ? error.message : String(error)
+          outcome(
+            'failed',
+            target
+              ? harnessNames[target] + ' 模型扫描失败：' + detail
+              : '全部入口扫描失败：' + detail
+          )
+        } else fail(error)
       }
     }
   } finally {
     busy = false
+    state.scanning = undefined
+    scanControls()
+    if (
+      scanId &&
+      current === revision &&
+      !stopped &&
+      tab === 'harnesses' &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        (!view.contains(document.activeElement) &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.dataset.id === scanId))
+    ) {
+      for (const button of view.querySelectorAll<HTMLButtonElement>('button'))
+        if (button.dataset.id === scanId) button.focus({ preventScroll: true })
+    }
     resumePending()
   }
 }

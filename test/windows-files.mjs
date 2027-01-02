@@ -17,6 +17,9 @@ import { join } from 'node:path'
 const spawn = cp.spawn
 if (process.platform === 'win32') {
   cp.spawn = function (command, args, options) {
+    const retryFixture =
+      options?.env?.FIXTURE_ROOT &&
+      args?.at(-1)?.startsWith('""' + join(options.env.FIXTURE_ROOT, 'qoder-retry.cmd') + '" ')
     const worker =
       command === process.execPath &&
       options?.env?.FIXTURE_QODER === args?.[0] &&
@@ -24,14 +27,19 @@ if (process.platform === 'win32') {
     try {
       return spawn(command, args, options)
     } catch (e) {
-      if (e.code !== 'EPERM' || (!worker && !args.at(-1)?.includes('fixture.cmd'))) throw e
+      if (e.code !== 'EPERM' || (!worker && !retryFixture && !args.at(-1)?.includes('fixture.cmd')))
+        throw e
     }
     const dir = mkdtempSync(join(process.env.FIXTURE_ROOT, 'io-'))
     const files = ['in', 'out', 'err'].map((name) => join(dir, name))
     writeFileSync(files[0], '')
     const stdio = files.map((path, i) => openSync(path, i ? 'w' : 'r'))
     // Run the fixture directly so child.kill() also works when taskkill /T is unavailable.
-    const fixture = worker ? args[0] : fileURLToPath(new URL('./fixture.mjs', import.meta.url))
+    const fixture = worker
+      ? args[0]
+      : retryFixture
+        ? join(options.env.FIXTURE_ROOT, 'runtime-retry.mjs')
+        : fileURLToPath(new URL('./fixture.mjs', import.meta.url))
     const flags = worker
       ? args.slice(1)
       : Array.from(

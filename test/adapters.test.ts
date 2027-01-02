@@ -1,3 +1,7 @@
+import { providerRoutes } from '../src/adapters/dsh-catalog.ts'
+import { parse as yaml, stringify } from 'yaml'
+import { setup } from './helpers.ts'
+import { env } from './worktree-fixture.ts'
 import { NetworkFailure } from '../src/adapters/network.ts'
 import { appVersion } from '../src/contracts/tools.ts'
 import { test } from 'node:test'
@@ -430,4 +434,195 @@ test('Claude retains error status fields ahead of fetch diagnostics', () => {
     () => parse({ message: 'src/app.ts:503:8' }),
     (error) => !(error instanceof NetworkFailure)
   )
+})
+
+function layers(...configs: Record<string, unknown>[]) {
+  return providerRoutes(
+    configs.map((config) => new Map([['llm-pi-ai', { providers: { vendor: config } }]]))
+  )
+}
+test('DSH profiles preserve independent URL and per-model blocks until explicitly repaired', () => {
+  const badUrl = { baseURL: 'https://user:secret@example.com' }
+  const url = { baseUrl: 'https://example.com/v1' }
+  const badModels = { models: ['a', 'b'].map((id) => ({ id, reasoningEfforts: { bad: 'x' } })) }
+  const envOnly = { apiKeyEnv: 'VENDOR_KEY' }
+  const fix = (id: string) => ({ modelOverrides: { [id]: { reasoningEfforts: { high: 'h' } } } })
+  for (const result of [
+    layers(badUrl, envOnly),
+    layers(badModels, envOnly),
+    layers({ ...badUrl, ...badModels }, url, fix('a')),
+    layers({ ...badUrl, ...badModels }, fix('a'), fix('b')),
+    layers(badModels, fix('a'), { modelOverrides: { b: { maxTokens: 1 } } }),
+    layers(badModels, fix('a'), {
+      modelOverrides: { b: { reasoningEfforts: false }, c: { reasoningEfforts: { oops: 'x' } } }
+    }),
+    layers({ modelOverrides: { a: { reasoningEfforts: {} } } }, envOnly)
+  ]) {
+    assert.ok(result.invalid.has('vendor'))
+    assert.ok(!result.routes.has('vendor'))
+  }
+  const repaired = layers({ ...badUrl, ...badModels }, { ...url, ...fix('a') }, fix('b'))
+  assert.equal(repaired.invalid.size, 0)
+  assert.equal(repaired.routes.get('vendor')?.baseURL, url.baseUrl)
+  assert.deepEqual(
+    repaired.routes.get('vendor')?.models?.map((m) => m.reasoningEfforts),
+    [{ high: 'h' }, { high: 'h' }]
+  )
+  assert.deepEqual(
+    layers(badModels, { models: ['new'] })
+      .routes.get('vendor')
+      ?.models?.map((m) => m.id),
+    ['new']
+  )
+})
+test('DSH overrides merge by ID, replace lists, and discard incompatible compat at every level', () => {
+  const first = {
+    api: 'openai-completions',
+    defaultInput: ['text'],
+    defaultMaxTokens: 42,
+    defaultContextWindow: 8192,
+    reasoning: 'high',
+    compat: { thinkingFormat: 'openai', supportsDeveloperRole: true },
+    modelOverrides: { a: { maxTokens: 1, compat: { thinkingFormat: 'qwen' } }, b: { maxTokens: 2 } }
+  }
+  const second = {
+    apiKeyEnv: 'API_KEY',
+    defaultInput: [],
+    defaultMaxTokens: -2,
+    compat: { supportsDeveloperRole: false },
+    modelOverrides: { a: { contextWindow: 500, compat: { supportsReasoningEffort: true } } }
+  }
+  const route = layers(first, second).routes.get('vendor')!
+  assert.equal(route.api, first.api)
+  assert.equal(route.defaultMaxTokens, 42)
+  assert.deepEqual(route.defaultInput, ['text'])
+  assert.equal(route.defaultContextWindow, 8192)
+  assert.equal(route.reasoning, 'high')
+  assert.deepEqual(route.compat, { thinkingFormat: 'openai', supportsDeveloperRole: false })
+  assert.deepEqual(route.modelOverrides?.a.compat, {
+    thinkingFormat: 'qwen',
+    supportsReasoningEffort: true
+  })
+  assert.equal(route.modelOverrides?.a.maxTokens, 1)
+  assert.equal(route.modelOverrides?.b.maxTokens, 2)
+  const replacement = { models: [{ id: 'a', compat: { thinkingFormat: 'openai' } }] }
+  assert.equal(layers(first, replacement).routes.get('vendor')?.modelOverrides, undefined)
+  const empty = layers(first, replacement, { models: [], ...second }).routes.get('vendor')!
+  assert.deepEqual(empty.models, [])
+  assert.equal(empty.modelOverrides?.a.contextWindow, 500)
+  assert.ok(!empty.modelOverrides?.b)
+  for (const base of [first, { ...first, ...replacement }]) {
+    const switched = layers(base, second, {
+      api: 'anthropic-messages',
+      compat: { thinkingFormat: 'openai' }
+    })
+    assert.doesNotMatch(JSON.stringify(switched.routes.get('vendor')), /compat/)
+  }
+})
+test('DSH scan and isolated overlay consume identical merged profiles', async (t) => {
+  const { cwd, root } = setup(t)
+  env(t, 'DSH_HOME', root)
+  const adapter = harnessAdapter('dsh')
+  const write = (name: string, config: object) => {
+    const folder = join(root, 'profiles', name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(
+      join(folder, 'cordis.patch.yml'),
+      stringify([{ id: 'llm-pi-ai', config: { providers: { vendor: config } } }])
+    )
+  }
+  const model = 'vendor/mimo-v2.6-pro'
+  const prepare = () =>
+    adapter.prepareCall!({
+      ...opts,
+      mode: 'read',
+      model,
+      ephemeral: true,
+      workspace: cwd,
+      tempDir: mkdtempSync(join(root, 'overlay-'))
+    })
+  const overlay = async () => {
+    const call = await prepare()
+    return yaml(readFileSync(call.flags[call.flags.indexOf('--patch') + 1], 'utf8')).find(
+      (r: { id: string }) => r.id === 'llm-pi-ai'
+    ).config.providers.vendor
+  }
+  const catalog = () => adapter.probeCatalog(async () => '')
+  const desktop = {
+    models: [
+      {
+        id: 'mimo-v2.6-pro',
+        maxTokens: 100,
+        reasoningEfforts: { low: 'low' },
+        compat: { thinkingFormat: 'openai' }
+      },
+      'mimo-v2.6-flash'
+    ]
+  }
+  write('desktop', desktop)
+  write('headless', { apiKeyEnv: 'MIMO_KEY' })
+  let scan = await catalog()
+  assert.ok(scan.models.includes(model))
+  assert.deepEqual(scan.reasoning[model].levels, ['low'])
+  const inherited = await overlay()
+  assert.equal(inherited.apiKeyEnv, 'MIMO_KEY')
+  assert.deepEqual(
+    inherited.models.map((m: { id: string }) => m.id),
+    ['mimo-v2.6-pro', 'mimo-v2.6-flash']
+  )
+  write('headless', {
+    modelOverrides: {
+      'mimo-v2.6-pro': {
+        contextWindow: 500,
+        reasoningEfforts: { high: 'high' },
+        compat: { supportsDeveloperRole: true }
+      }
+    }
+  })
+  scan = await catalog()
+  assert.deepEqual(scan.reasoning[model].levels, ['high'])
+  const merged = await overlay()
+  assert.ok(!('modelOverrides' in merged))
+  assert.deepEqual(merged.models[0], {
+    id: 'mimo-v2.6-pro',
+    maxTokens: 100,
+    contextWindow: 500,
+    reasoningEfforts: { high: 'high' },
+    compat: { thinkingFormat: 'openai', supportsDeveloperRole: true }
+  })
+  write('headless', { apiKeyEnv: 'MIMO_KEY' })
+  for (const invalid of [
+    { ...desktop, baseURL: 'file:///tmp' },
+    { models: [{ id: 'mimo-v2.6-pro', reasoningEfforts: { invalid: 'x' } }] }
+  ]) {
+    write('desktop', invalid)
+    assert.ok(!(await catalog()).models.includes(model))
+    await assert.rejects(prepare(), /baseURL|reasoningEfforts/)
+  }
+  write('desktop', { ...desktop, baseURL: 'invalid' })
+  write('headless', { baseUrl: 'https://vendor.example/v1' })
+  assert.equal((await overlay()).baseURL, 'https://vendor.example/v1')
+  for (const prior of [
+    {
+      models: [
+        { id: 'mimo-v2.6-pro', reasoningEfforts: { bad: 'x' } },
+        { id: 'mimo-v2.6-flash', reasoningEfforts: { bad: 'x' } }
+      ]
+    },
+    { modelOverrides: { 'mimo-v2.6-pro': { reasoningEfforts: { bad: 'x' } } } }
+  ]) {
+    write('desktop', prior)
+    write('headless', { models: ['mimo-v2.6-pro', null] })
+    assert.ok(!(await catalog()).models.includes(model))
+    await assert.rejects(prepare(), /reasoningEfforts/)
+  }
+  write('web', { models: [{ id: 'mimo-v2.6-pro', reasoningEfforts: { bad: 'x' } }] })
+  write('desktop', {
+    models: ['mimo-v2.6-pro', { id: 'mimo-v2.6-flash', reasoningEfforts: { bad: 'x' } }]
+  })
+  write('headless', {
+    modelOverrides: { 'mimo-v2.6-flash': { reasoningEfforts: { high: 'high' } } }
+  })
+  assert.ok(!(await catalog()).models.includes(model))
+  await assert.rejects(prepare(), /reasoningEfforts/)
 })

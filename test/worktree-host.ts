@@ -146,7 +146,13 @@ export function mountMonitor(initial: unknown, call: (params: ToolCall) => Promi
       if (msg.method === 'ui/notifications/initialized')
         setImmediate(() => send({ method: 'ui/notifications/tool-result', params: initial }))
       if (msg.method === 'tools/call') {
-        void call(msg.params).then((result) => send({ id: msg.id, result }))
+        void call(msg.params).then((result) => {
+          const error =
+            result && typeof result === 'object' && 'error' in result
+              ? (result as { error?: unknown }).error
+              : undefined
+          send(error ? { id: msg.id, error } : { id: msg.id, result })
+        })
       }
     }
   }

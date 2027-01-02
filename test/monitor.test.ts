@@ -1176,7 +1176,7 @@ test('inventory toggle includes missing entries without granting moves or losing
   elements.main.matches('↓')[0].onclick(new Event('click'))
   await settledUi(elements)
   assert.deepEqual(structuredClone(calls.at(-1)?.harness_order), [c.id, b.id, a.id])
-  elements.main.find('刷新扫描')!.onclick()
+  elements.main.find('全部重新扫描')!.onclick()
   await settledUi(elements)
   assert.ok(calls.every((args) => args.include_all_harnesses === true))
   elements.main.find('仅显示本机入口')!.onclick()
@@ -1399,13 +1399,13 @@ test('tab navigation restores remembered content focus only on entry', async () 
   tabs[1].focus()
   tabs[1].onclick()
   assert.equal(document.activeElement, tabs[1])
-  elements.main.find('刷新扫描')!.focus()
+  elements.main.find('全部重新扫描')!.focus()
   tabs[0].focus()
   tabs[0].onclick()
   assert.equal(document.activeElement, elements.main.find('派发提示词'))
   tabs[1].focus()
   tabs[1].onclick()
-  assert.equal(document.activeElement, elements.main.find('刷新扫描'))
+  assert.equal(document.activeElement, elements.main.find('全部重新扫描'))
   elements['#refresh'].focus()
   elements['#refresh'].onclick()
   await settledUi(elements)
@@ -1531,4 +1531,361 @@ test('queued follow-up failure keeps accepted expansion button and inventory syn
   assert.equal(calls.length, 3)
   assert.equal(calls[2].include_all_harnesses, undefined)
   assert.ok(elements.main.find('显示全部支持的 Harness'))
+})
+
+test('single refresh forces only the requested scan and preserves inventory filtering', async () => {
+  const r = new Runner(new Storage(':memory:'))
+  const calls = new Map<string, boolean[]>()
+  const snapshots = new Map<string, Harness[]>()
+  for (const row of inventory()) {
+    const id = row.id
+    if (id === 'qodercn') row.status = 'missing'
+    const log: boolean[] = []
+    calls.set(id, log)
+    const original = r['scans'].get(id)!
+    r['scans'].set(
+      id,
+      Object.assign(
+        async (refresh = false) => {
+          log.push(refresh)
+          const value = [row]
+          snapshots.set(id, value)
+          return value
+        },
+        original,
+        { peek: () => snapshots.get(id) ?? null }
+      )
+    )
+  }
+  try {
+    const { call, handshake } = client(r)
+    await handshake()
+    for (const args of [
+      { refresh_harness: 'bad' },
+      { refresh_harness: 'dsh', refresh_harnesses: true },
+      { refresh_harness: 1 }
+    ]) {
+      assert.equal((await call('harness_app_snapshot', args)).error.code, -32602)
+    }
+    assert.equal((await call('harness_list', { refresh_harness: 'dsh' })).error.code, -32602)
+    const load = async (args: object) =>
+      (await call('harness_app_snapshot', args)).result.structuredContent
+    // Cold cache single refresh probes only DSH and never triggers other adapters.
+    const cold = await load({ refresh_harness: 'dsh' })
+    assert.ok(cold.harnesses.some((h: Harness) => h.id === 'dsh' && h.status === 'ready'))
+    for (const [id, log] of calls) assert.deepEqual(log, id === 'dsh' ? [true] : [], id)
+    // Warm all caches, then verify single refresh touches only DSH.
+    const first = await load({})
+    assert.ok(!first.harnesses.some((h: Harness) => h.id === 'qodercn'))
+    const full = await load({ refresh_harness: 'dsh', include_all_harnesses: true })
+    assert.equal(full.harnesses.length, harnessAdapters.length)
+    await load({ refresh_harness: 'dsh', refresh_harnesses: false })
+    await load({ refresh_harnesses: true })
+    for (const [id, log] of calls)
+      assert.deepEqual(log, id === 'dsh' ? [true, false, true, true, true] : [false, true], id)
+  } finally {
+    await r.close()
+  }
+})
+test('single refresh isolates DSH from unrelated preference changes and concurrent failures', async (t) => {
+  const r = new Runner(new Storage(':memory:'))
+  const probed: string[] = []
+  const codexCache = inventory().filter((h) => h.id === 'codex')
+  const dshCache = inventory().filter((h) => h.id === 'dsh')
+  for (const row of inventory()) {
+    const id = row.id
+    const original = r['scans'].get(id)!
+    r['scans'].set(
+      id,
+      Object.assign(
+        async () => {
+          probed.push(id)
+          if (id === 'codex') throw new Error('codex probe failed')
+          return id === 'dsh' ? dshCache : [row]
+        },
+        original,
+        { peek: () => (id === 'codex' ? codexCache : id === 'dsh' ? dshCache : [row]) }
+      )
+    )
+  }
+  const prior = process.env.HARNESSCUE_ENTRY_DSH
+  t.after(() => {
+    if (prior === undefined) delete process.env.HARNESSCUE_ENTRY_DSH
+    else process.env.HARNESSCUE_ENTRY_DSH = prior
+  })
+  try {
+    process.env.HARNESSCUE_ENTRY_DSH = '/custom/dsh'
+    const rows = await r.list({}, r.shutdownSignal, false, 'dsh')
+    assert.deepEqual(probed, ['dsh'])
+    assert.ok(rows.some((h) => h.id === 'codex' && h.status === 'ready'))
+    assert.ok(rows.some((h) => h.id === 'dsh' && h.status === 'ready'))
+  } finally {
+    await r.close()
+  }
+})
+test('per-entry model scan retains focus and disclosure, updates models, and disables competing scans', async () => {
+  const rows = inventory()
+  const dsh = rows.find((h) => h.id === 'dsh')! as Harness & { truncated?: boolean }
+  const page = () =>
+    screen(screenTask, {
+      tab: 'harnesses',
+      harnesses: [dsh, { ...rows[0], status: 'missing' }, rows[1]]
+    })
+  const calls: Record<string, unknown>[] = []
+  const { elements, wait, document } = mountMonitor(page(), async (p) => {
+    calls.push(p.arguments)
+    if (p.arguments.refresh_harness) {
+      await delay(35)
+      Object.assign(dsh, {
+        version: '9.0',
+        configuredModel: 'new-model',
+        models: ['new-model'],
+        cliEfforts: ['max']
+      })
+    }
+    return page()
+  })
+  await wait('显示全部支持的 Harness')
+  elements.main.find('显示全部支持的 Harness')!.onclick()
+  await wait('未发现的入口 · 1')
+  const card = () => elements.main.querySelectorAll('details').find((n) => n.dataset.id === 'dsh')!
+  const scan = () => card().find('重新扫描模型')!
+  card().open = true
+  assert.equal(elements.main.matches('重新扫描模型').length, 2)
+  assert.equal(scan().dataset.id, 'dsh-rescan')
+  scan().onclick()
+  assert.ok(card().find('扫描中…')!.disabled)
+  assert.ok(elements.main.find('全部重新扫描')!.disabled)
+  assert.ok(elements.main.find('重新扫描模型')!.disabled)
+  assert.ok(elements['#refresh'].disabled)
+  await settledUi(elements)
+  assert.equal(calls.at(-1)?.refresh_harness, 'dsh')
+  assert.equal(calls.at(-1)?.include_all_harnesses, true)
+  assert.equal(calls.at(-1)?.refresh_harnesses, undefined)
+  assert.ok(card().open)
+  assert.equal(document.activeElement, scan())
+  assert.match(card().text, /9\.0.*默认模型 · new-model.*max/)
+  assert.match(elements['#operation-text'].text, /扫描完成，共 1 个模型/)
+  // Truncated catalogs report displayed count instead of total.
+  dsh.truncated = true
+  scan().onclick()
+  await settledUi(elements)
+  assert.match(elements['#operation-text'].text, /已展示 1 个模型（目录已截断）/)
+  // Normal refresh disables scan and reorder buttons so clicks are never silently dropped.
+  elements['#refresh'].onclick()
+  assert.ok(scan().disabled)
+  assert.ok(elements.main.find('全部重新扫描')!.disabled)
+  assert.ok(elements.main.querySelectorAll('.move').every((b) => b.disabled))
+  await settledUi(elements)
+  const all = elements.main.find('全部重新扫描')!
+  assert.equal(all.dataset.id, 'inventory-rescan-all')
+  all.onclick()
+  await settledUi(elements)
+  assert.equal(calls.at(-1)?.refresh_harnesses, true)
+  assert.equal(calls.at(-1)?.refresh_harness, undefined)
+})
+test('queued task selection preserves single-entry and full scan outcomes', async () => {
+  const second = { ...screenTask, task_id: 'second' }
+  const tasks = [screenTask, second]
+  for (const kind of ['single', 'all'] as const) {
+    for (const failed of [false, true]) {
+      let step = 0
+      const { elements, tabs, wait } = mountMonitor(
+        screen(screenTask, { tasks, harnesses: inventory(), tab: 'harnesses' }),
+        async (p) => {
+          step++
+          await delay(25)
+          if (step === 1 && failed)
+            return {
+              error: {
+                code: -32602,
+                message: kind === 'single' ? 'Unknown property refresh_harness' : 'scan failed'
+              }
+            }
+          return screen(p.arguments.task_id ? second : screenTask, {
+            tasks,
+            harnesses: inventory()
+          })
+        }
+      )
+      await wait('全部重新扫描')
+      elements.main.find(kind === 'single' ? '重新扫描模型' : '全部重新扫描')!.onclick()
+      tabs[0].onclick()
+      elements.main.querySelectorAll('.task')[1].onclick()
+      await settledUi(elements)
+      assert.equal(step, 2)
+      assert.match(
+        elements['#operation-text'].text,
+        kind === 'single'
+          ? failed
+            ? /后台不支持单入口重新扫描/
+            : /模型扫描完成/
+          : failed
+            ? /全部入口扫描失败/
+            : /全部入口扫描完成/
+      )
+    }
+  }
+})
+test('single scan only treats schema errors as legacy MCP', async () => {
+  const cases: { response: object; legacy: boolean; auth?: boolean; label: string }[] = [
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Invalid params: Not authorized' }]
+      },
+      legacy: false,
+      auth: true,
+      label: 'not authorized'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Invalid params: Not connected' }]
+      },
+      legacy: false,
+      label: 'not connected'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Invalid params: Host does not support serverTools' }]
+      },
+      legacy: false,
+      label: 'serverTools'
+    },
+    {
+      response: { error: { code: -32603, message: 'Unknown property refresh_harness' } },
+      legacy: false,
+      label: 'structured -32603'
+    },
+    {
+      response: { error: { code: -32021, message: 'Invalid arguments' } },
+      legacy: false,
+      label: 'structured -32021'
+    },
+    {
+      response: { error: { code: -32000, message: 'Invalid params' } },
+      legacy: false,
+      label: 'structured -32000'
+    },
+    {
+      response: { isError: true, content: [{ type: 'text', text: 'Unknown property: task_id' }] },
+      legacy: false,
+      label: 'unrelated field'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Invalid arguments: HTTP 503 Service Unavailable' }]
+      },
+      legacy: false,
+      label: 'http 503'
+    },
+    {
+      response: { isError: true, content: [{ type: 'text', text: 'timeout refresh_harness' }] },
+      legacy: false,
+      label: 'timeout'
+    },
+    {
+      response: { isError: true, content: [{ type: 'text', text: 'sqlite error' }] },
+      legacy: false,
+      label: 'sqlite'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Invalid params: additionalProperties: task_id' }]
+      },
+      legacy: false,
+      label: 'additionalProperties other field'
+    },
+    {
+      response: {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: 'Unknown property: task_id, supplied fields: refresh_harness, task_id'
+          }
+        ]
+      },
+      legacy: false,
+      label: 'cross-field unknown property'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'HTTP/1.1 500: Invalid params' }]
+      },
+      legacy: false,
+      label: 'http/1.1 500'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'HTTP Error 502: Invalid params' }]
+      },
+      legacy: false,
+      label: 'http error 502'
+    },
+    {
+      response: { error: { code: -32001, message: 'Not authorized to call harness_app_snapshot' } },
+      legacy: false,
+      auth: true,
+      label: 'structured -32001 auth'
+    },
+    {
+      response: { error: { code: -32602, message: 'Invalid params' } },
+      legacy: true,
+      label: 'structured -32602'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'additional property refresh_harness is not allowed' }]
+      },
+      legacy: true,
+      label: 'additional property not allowed'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'unsupported parameter refresh_harness' }]
+      },
+      legacy: true,
+      label: 'unsupported parameter'
+    },
+    {
+      response: {
+        isError: true,
+        content: [{ type: 'text', text: 'Unknown property: refresh_harness' }]
+      },
+      legacy: true,
+      label: 'unknown property'
+    }
+  ]
+  let i = 0
+  const { elements, wait } = mountMonitor(
+    screen(screenTask, { tab: 'harnesses', harnesses: inventory() }),
+    async (p) => {
+      assert.equal(p.arguments.refresh_harness, 'codex')
+      assert.equal(p.arguments.include_all_harnesses, undefined)
+      return cases[i++].response
+    }
+  )
+  await wait('重新扫描模型')
+  for (const item of cases) {
+    elements.main.find('重新扫描模型')!.onclick()
+    await settledUi(elements)
+    const text = elements['#operation-text'].text
+    assert.match(text, /模型扫描失败/, item.label)
+    assert.equal(
+      text.includes('后台不支持单入口重新扫描，请重载 MCP 服务或点击全部重新扫描'),
+      item.legacy,
+      item.label
+    )
+    if (item.auth) assert.match(text, /未授权/, item.label)
+    else assert.doesNotMatch(text, /未授权/, item.label)
+  }
 })

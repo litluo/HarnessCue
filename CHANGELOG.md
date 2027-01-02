@@ -2,6 +2,11 @@
 
 本文件记录 HarnessCue 的对外发布版本与重要变更。
 
+## 0.2.5（2027-01-02）
+
+- 修复 DeepSeek Harness 多 Profile（`web → desktop → headless`）合并同名提供方时整对象覆盖导致自定义 `models` 丢失的问题：改为字段级合并，保留 `desktop` 自定义模型并在模型探测与执行下发 `--patch` 中同步生效；同时加固 fail-closed 边界，确保非法 `baseURL` 与无效 `reasoningEfforts` 仅在显式完整修复后才解除阻断。
+- 私有快照工具 `harness_app_snapshot` 新增单入口精准刷新参数 `refresh_harness`，仅强制重扫指定入口，其余入口严格复用缓存且隔离并发探测失败与独立偏好变更；看板「Harness 与模型」顶部按钮明确为「全部重新扫描」，并在每个已发现入口卡片内新增独立的「重新扫描模型」按钮与独立扫描结果提示。
+
 ## 0.2.4（2026-12-31）
 
 - 新增按需可见（`optional`）国产 Harness **Qoder CN**（`qodercn`）：支持自动探测独立 `qoderclicn` CLI 以及 Qoder CN Desktop 内嵌运行时（含 Windows `install.ini` 自定义安装目录解析、Node.js 解释器启动与 `runtime-info.json` 严格 CN 产品身份校验），未登录时提供可直接执行的 `login` 授权引导命令。

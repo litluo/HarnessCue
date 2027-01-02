@@ -526,12 +526,10 @@ export function harnessInventory(
     void pending.then(settled, settled)
     return pending
   }
+  const scoped = options?.id ? [harnessAdapter(options.id)] : harnessAdapters
   const keyOf = (preferences: Preferences) =>
     JSON.stringify(
-      harnessAdapters.map(({ id }) => [
-        preferences[id]?.mode ?? 'auto',
-        preferences[id]?.customPath ?? null
-      ])
+      scoped.map(({ id }) => [preferences[id]?.mode ?? 'auto', preferences[id]?.customPath ?? null])
     )
   async function inventory(
     refresh = false,

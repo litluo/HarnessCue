@@ -144,7 +144,7 @@ function modelFields(value: unknown, allowCompletionsCompat: boolean) {
     contextWindow: positiveInteger(model.contextWindow),
     maxTokens: positiveInteger(model.maxTokens),
     reasoningEfforts: reasoningEfforts(model.reasoningEfforts),
-    compat: allowCompletionsCompat ? compatProfile(model.compat) : undefined
+    ...(allowCompletionsCompat ? { compat: compatProfile(model.compat) } : {})
   }
 }
 function modelProfile(value: unknown, allowCompletionsCompat: boolean) {
@@ -168,30 +168,85 @@ type Route = {
   defaultContextWindow?: number
   defaultMaxTokens?: number
 }
-function providerRoutes(ordered: Awaited<ReturnType<typeof profiles>>['ordered']) {
-  const routes = new Map<string, Route>()
-  const invalid = new Map<string, string>()
-  function reject(provider: string, message: string) {
-    routes.delete(provider)
-    invalid.set(provider, message)
+type ModelFields = ReturnType<typeof modelFields>
+function mergeModel(target: ModelFields, patch: ModelFields) {
+  if (patch.input !== undefined) target.input = patch.input
+  if (patch.contextWindow !== undefined) target.contextWindow = patch.contextWindow
+  if (patch.maxTokens !== undefined) target.maxTokens = patch.maxTokens
+  if (patch.reasoningEfforts !== undefined) target.reasoningEfforts = patch.reasoningEfforts
+  if (patch.compat) target.compat = { ...target.compat, ...patch.compat }
+}
+type ProviderState = { route: Route; invalidUrl: boolean; invalidModels: Set<string> }
+
+function mergeModels({ route, invalidModels }: ProviderState, config: Record<string, unknown>) {
+  const compatible = route.api === undefined || route.api === completionsApi
+  if (!compatible) {
+    delete route.compat
+    for (const model of route.models ?? []) delete model.compat
+    for (const model of Object.values(route.modelOverrides ?? {})) delete model.compat
+  } else {
+    const compat = compatProfile(config.compat)
+    if (compat) route.compat = { ...route.compat, ...compat }
   }
+
+  // Only a complete, valid replacement (including an explicit []) resets previous model errors.
+  let replaced = false
+  if (Array.isArray(config.models)) {
+    const models = config.models.flatMap((value) => modelProfile(value, compatible))
+    const complete =
+      models.length === config.models.length &&
+      models.every((model) => model.reasoningEfforts !== null)
+    if (models.length || !config.models.length) {
+      replaced = true
+      route.models = models
+      delete route.modelOverrides
+      if (complete) invalidModels.clear()
+      for (const model of models) if (model.reasoningEfforts === null) invalidModels.add(model.id)
+    }
+  }
+  const patches = new Map<string, ModelFields>()
+  for (const [id, value] of Object.entries(record(config.modelOverrides))) {
+    if (!modelId(id)) continue
+    const patch = modelFields(value, compatible)
+    if (patch.reasoningEfforts === null) invalidModels.add(id)
+    // A same-layer nonempty replacement wins over overrides, as in native DSH.
+    if (replaced && route.models?.length) continue
+    if (patch.reasoningEfforts !== undefined && patch.reasoningEfforts !== null)
+      invalidModels.delete(id)
+    if (Object.values(patch).some((field) => field !== undefined)) patches.set(id, patch)
+  }
+  if (!patches.size) return
+  if (route.models?.length) {
+    for (const model of route.models) {
+      const patch = patches.get(model.id)
+      if (patch) mergeModel(model, patch)
+    }
+  } else {
+    const overrides: NonNullable<Route['modelOverrides']> = (route.modelOverrides ??=
+      Object.create(null))
+    for (const [id, patch] of patches) {
+      if (overrides[id]) mergeModel(overrides[id], patch)
+      else overrides[id] = patch
+    }
+  }
+}
+
+function providerRoutes(ordered: Awaited<ReturnType<typeof profiles>>['ordered']) {
+  const states = new Map<string, ProviderState>()
   for (const entries of ordered) {
     for (const [provider, value] of Object.entries(record(entries.get('llm-pi-ai')?.providers))) {
       if (!providerId(provider)) continue
-      const config = record(value),
-        route: Route = {}
+      const config = record(value)
+      let state = states.get(provider)
+      if (!state) {
+        state = { route: {}, invalidUrl: false, invalidModels: new Set() }
+        states.set(provider, state)
+      }
+      const { route } = state
       if (Object.hasOwn(config, 'baseURL') || Object.hasOwn(config, 'baseUrl')) {
         const endpoint = baseURL(config.baseURL ?? config.baseUrl)
-        if (!endpoint) {
-          reject(
-            provider,
-            'DeepSeek Harness 的提供方 ' +
-              provider +
-              ' 配置了不支持的 baseURL，已阻止调用以免凭据错投。'
-          )
-          continue
-        }
-        route.baseURL = endpoint
+        state.invalidUrl = !endpoint
+        if (endpoint) route.baseURL = endpoint
       }
       if (providerId(config.api)) route.api = config.api
       if (typeof config.reasoning === 'string' && reasoningLevels.includes(config.reasoning))
@@ -201,46 +256,37 @@ function providerRoutes(ordered: Awaited<ReturnType<typeof profiles>>['ordered']
         /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(config.apiKeyEnv)
       )
         route.apiKeyEnv = config.apiKeyEnv
-      const allowCompletionsCompat = route.api === undefined || route.api === completionsApi
-      const models = Array.isArray(config.models)
-        ? config.models.flatMap((model) => modelProfile(model, allowCompletionsCompat))
-        : null
-      if (models && (models.length || (Array.isArray(config.models) && !config.models.length)))
-        route.models = models
-      const overrides = Object.entries(record(config.modelOverrides)).flatMap(([id, value]) => {
-        if (!modelId(id)) return []
-        const fields = modelFields(value, allowCompletionsCompat)
-        return Object.values(fields).some((field) => field !== undefined)
-          ? [[id, fields] as const]
-          : []
-      })
-      const invalidModel =
-        models?.find((entry) => entry.reasoningEfforts === null)?.id ??
-        overrides.find(([, entry]) => entry.reasoningEfforts === null)?.[0]
-      if (invalidModel) {
-        reject(
-          provider,
-          'DeepSeek Harness 模型 ' +
-            provider +
-            '/' +
-            invalidModel +
-            ' 的 reasoningEfforts 配置无效。请核对档位及对应的取值。'
-        )
-        continue
-      }
-      // DSH rejects modelOverrides alongside a replacement models list.
-      if (!models?.length && overrides.length) route.modelOverrides = Object.fromEntries(overrides)
-      const compat = allowCompletionsCompat ? compatProfile(config.compat) : undefined
-      if (compat) route.compat = compat
+      mergeModels(state, config)
       const defaultInput = modalities(config.defaultInput)
       if (defaultInput?.length) route.defaultInput = defaultInput
       for (const key of ['defaultContextWindow', 'defaultMaxTokens'] as const) {
         const number = positiveInteger(config[key])
         if (number !== undefined) route[key] = number
       }
-      invalid.delete(provider)
-      routes.set(provider, route)
     }
+  }
+  // Keep blocked states private until every layer has been processed.
+  const routes = new Map<string, Route>()
+  const invalid = new Map<string, string>()
+  for (const [provider, { route, invalidUrl, invalidModels }] of states) {
+    const model = invalidModels.values().next().value
+    if (invalidUrl)
+      invalid.set(
+        provider,
+        'DeepSeek Harness 的提供方 ' +
+          provider +
+          ' 配置了不支持的 baseURL，已阻止调用以免凭据错投。'
+      )
+    else if (model)
+      invalid.set(
+        provider,
+        'DeepSeek Harness 模型 ' +
+          provider +
+          '/' +
+          model +
+          ' 的 reasoningEfforts 配置无效。请核对档位及对应的取值。'
+      )
+    else routes.set(provider, route)
   }
   return { routes, invalid }
 }

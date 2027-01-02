@@ -11,7 +11,7 @@ import { harnessAdapter, harnessAdapters } from '../adapters/registry.ts'
 import { containsPath, DomainError } from '../adapters/utils.ts'
 import { boundedTasks, safeTask } from '../storage/tasks.ts'
 import { bounded, sanitizeActivityText } from '../adapters/redaction.ts'
-import { visibleHarness, harnessInventory } from '../harnesses/index.ts'
+import { entryPreferences, visibleHarness, harnessInventory } from '../harnesses/index.ts'
 import { isEffortId, isModelId } from '../harnesses/models.ts'
 import { qoderWriteRefsError, claudeWriteRefsError, type HarnessId } from '../contracts/agents.ts'
 import { maxWaitMs } from '../contracts/tools.ts'
@@ -116,10 +116,40 @@ export class Runner {
   async list(
     { harness, refresh }: Inputs['harness_list'] = {},
     signal?: AbortSignal,
-    includeAll = false
+    includeAll = false,
+    refreshHarness?: HarnessId
   ) {
-    const scans = harness ? [this.scans.get(harness)!] : [...this.scans.values()]
-    const rows = (await Promise.all(scans.map((scan) => scan(refresh, signal)))).flat()
+    const ids = harness ? [harness] : [...this.scans.keys()]
+    if (refreshHarness) {
+      const refreshed = await this.scans.get(refreshHarness)!(true, signal)
+      const preferences = entryPreferences()
+      const rows = ids.flatMap((id) => {
+        if (id === refreshHarness) return refreshed
+        const cached = this.scans.get(id)!.peek()
+        if (cached) return cached
+        const adapter = harnessAdapter(id)
+        return [
+          {
+            id,
+            status: 'missing' as const,
+            path: null,
+            version: null,
+            models: [],
+            reasoning: Object.create(null),
+            cliEfforts: [],
+            configuredModel: null,
+            source: null,
+            sourceLabel: null,
+            candidates: [],
+            capabilities: adapter.capabilities,
+            preference: preferences[id] ?? { mode: 'auto' as const, customPath: null },
+            preferenceError: null
+          }
+        ]
+      })
+      return harness || includeAll ? rows : rows.filter(visibleHarness)
+    }
+    const rows = (await Promise.all(ids.map((id) => this.scans.get(id)!(refresh, signal)))).flat()
     return harness || includeAll ? rows : rows.filter(visibleHarness)
   }
   private writeBlockReason(cwd: string, taskId?: string) {

@@ -275,7 +275,7 @@ export function tasks(
 
 export function harnesses(
   data: Snapshot,
-  scan: () => void,
+  scan: (id?: HarnessId) => void,
   save: (order: HarnessId[]) => void,
   all: boolean,
   toggle: () => void
@@ -286,16 +286,19 @@ export function harnesses(
   const ready = data.harnesses.filter((h) => h.status === 'ready').length
   const switchView = button(all ? '仅显示本机入口' : '显示全部支持的 Harness', toggle)
   switchView.dataset.id = 'inventory-toggle'
+  const rescan = button('全部重新扫描', () => scan(), 'inventory-scan')
+  rescan.dataset.id = 'inventory-rescan-all'
   const title = row(
     el('h2', '', '本机入口 · 已发现 ' + found.length + ' · 就绪 ' + ready),
     switchView,
-    button('刷新扫描', scan)
+    rescan
   )
   title.classList.add('tools')
   const saved = data.harnessOrder ?? []
   if (saved.length) title.append(button('恢复默认顺序', () => save([])))
   section.append(title)
-  if (!found.length) section.append(el('p', 'empty', '尚未发现本机入口，请检查安装或刷新扫描。'))
+  if (!found.length)
+    section.append(el('p', 'empty', '尚未发现本机入口，请检查安装或点击全部重新扫描。'))
   if (!all && missing.some((h) => h.note))
     section.append(el('p', 'sub', '部分入口存在配置问题，显示全部支持的 Harness 可查看详情。'))
   const ids = found.map((h) => h.id)
@@ -308,6 +311,7 @@ export function harnesses(
         const target = ids[index + step]
         const control = el('button', 'move', step < 0 ? '↑' : '↓')
         control.disabled = !target
+        control.dataset.edge = String(!target)
         control.dataset.id = h.id + '-move-' + step
         control.title = (step < 0 ? '上移' : '下移') + harnessNames[h.id]
         control.setAttribute('aria-label', control.title)
@@ -340,6 +344,14 @@ export function harnesses(
     if (cap.supportsFast) card.append(el('span', 'chip', '支持快速模式'))
     if (h.note) card.append(el('p', 'sub', h.note))
     card.append(el('p', 'sub', cap.sessionNote))
+    if (h.status !== 'missing') {
+      const refresh = button('重新扫描模型', () => scan(h.id), 'inventory-scan')
+      refresh.dataset.id = h.id + '-rescan'
+      refresh.setAttribute('aria-label', '重新扫描模型 · ' + harnessNames[h.id])
+      const header = row(el('strong', '', '模型与思考强度'), refresh)
+      header.classList.add('model-actions')
+      card.append(header)
+    }
     if (h.configuredModel) card.append(el('p', 'sub', '默认模型 · ' + h.configuredModel))
     for (const name of h.models) {
       const levels = h.reasoning[name]?.levels ?? h.cliEfforts

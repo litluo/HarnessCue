@@ -282,6 +282,29 @@ threads.anyOf = [
   object(threadRead, 'action', 'harness', 'thread_id')
 ]
 
+const snapshotFields = {
+  harness_order: { type: 'array', items: harness, minItems: 0, maxItems: 32 } as Schema,
+  include_all_harnesses: boolean,
+  task_id,
+  limit: integer(1, 100)
+}
+const snapshotInput = object({
+  ...snapshotFields,
+  refresh_harness: harness,
+  refresh_harnesses: boolean
+})
+snapshotInput.anyOf = [
+  object({ ...snapshotFields, refresh_harnesses: boolean }),
+  object(
+    {
+      ...snapshotFields,
+      refresh_harness: harness,
+      refresh_harnesses: { ...boolean, const: false }
+    },
+    'refresh_harness'
+  )
+]
+
 export const tools = [
   tool(
     'harness_threads',
@@ -309,14 +332,8 @@ export const tools = [
   {
     ...tool(
       'harness_app_snapshot',
-      '获取看板快照，可保存本机入口展示顺序，空数组恢复默认。',
-      object({
-        harness_order: { type: 'array', items: harness, minItems: 0, maxItems: 32 },
-        include_all_harnesses: boolean,
-        refresh_harnesses: boolean,
-        task_id,
-        limit: integer(1, 100)
-      }),
+      '获取看板快照。refresh_harness 仅重扫指定入口，不能与 refresh_harnesses: true 同用。可保存本机入口展示顺序，空数组恢复默认。',
+      snapshotInput,
       true
     ),
     _meta: { ui: { visibility: ['app'] } }
